@@ -1,4 +1,3 @@
-import { getCachedAvatarImage } from "./avatars.js";
 import { computeHeatChromaticAberration } from "./chromaticAberration.js";
 import { isBarrierOpen } from "./physics.js";
 import {
@@ -266,7 +265,7 @@ function spawnAmbientParticles(sim, particles, dt) {
     );
   }
 }
-function renderScene(ctx, sim, particles, vp, isTitleMode, chromaticAberration, reducedMotion = false, playerAvatar = null) {
+function renderScene(ctx, sim, particles, vp, isTitleMode, chromaticAberration, reducedMotion = false) {
   const { width, height, scale, offsetX, offsetY } = vp;
   ctx.save();
   ctx.fillStyle = "#0D151C";
@@ -312,7 +311,7 @@ function renderScene(ctx, sim, particles, vp, isTitleMode, chromaticAberration, 
   for (const lock of sim.floodgates) {
     drawFloodgateLock(ctx, lock, sim.waterTime);
   }
-  drawPlayer(ctx, sim, isTitleMode, playerAvatar);
+  drawPlayer(ctx, sim, isTitleMode);
   drawElixirBursts(ctx, particles);
   drawParticles(ctx, particles);
   if (particles.purificationPulse.active) {
@@ -891,7 +890,7 @@ function drawFloodgateLock(ctx, lock, t) {
   }
   ctx.restore();
 }
-function drawPlayer(ctx, sim, isTitleMode, playerAvatar = null) {
+function drawPlayer(ctx, sim, isTitleMode) {
   const p = sim.player;
   const cx = p.x + p.w / 2;
   const bottomY = p.y + p.h;
@@ -952,79 +951,31 @@ function drawPlayer(ctx, sim, isTitleMode, playerAvatar = null) {
   ctx.fillStyle = hitWhite ? "#FFFFFF" : "#2E2620";
   ctx.fillRect(-9 + stride, -7, 7, 7);
   ctx.fillRect(2 - stride, -7, 7, 7);
-  const avatarEntry = playerAvatar ? getCachedAvatarImage(playerAvatar) : null;
-  if (avatarEntry) {
-    const bobY = p.grounded && Math.abs(p.vx) > 20 ? -Math.abs(Math.sin(p.stridePhase)) * 2.2 : Math.sin(sim.waterTime * 3.2) * 0.7;
-    const avatarY = -23 + bobY;
-    const avatarR = 14.5;
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(0, avatarY, avatarR, 0, Math.PI * 2);
-    ctx.fillStyle = "#0E1820";
-    ctx.fill();
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(0, avatarY, avatarR - 1, 0, Math.PI * 2);
-    ctx.clip();
-    if (avatarEntry.ready && avatarEntry.image) {
-      ctx.save();
-      ctx.translate(0, avatarY);
-      if (avatarEntry.kind === "preset") {
-        ctx.scale(p.facing, 1);
-      }
-      ctx.drawImage(avatarEntry.image, -avatarR + 1, -avatarR + 1, (avatarR - 1) * 2, (avatarR - 1) * 2);
-      ctx.restore();
-    } else {
-      ctx.fillStyle = avatarEntry.accent;
-      ctx.globalAlpha = 0.25;
-      ctx.fillRect(-avatarR, avatarY - avatarR, avatarR * 2, avatarR * 2);
-      ctx.globalAlpha = 1;
-    }
-    if (hitWhite) {
-      ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
-      ctx.fillRect(-avatarR, avatarY - avatarR, avatarR * 2, avatarR * 2);
-    }
-    ctx.restore();
-    ctx.strokeStyle = hitWhite ? "#FFFFFF" : avatarEntry.accent;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, avatarY, avatarR - 0.5, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-    ctx.strokeStyle = hitWhite ? "#FFFFFF" : "#D6B26D";
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(p.facing * 9, -19 + bobY);
-    ctx.lineTo(p.facing * 17, -21 + bobY);
-    ctx.stroke();
-  } else {
-    ctx.fillStyle = hitWhite ? "#FFFFFF" : "#283D4D";
-    ctx.strokeStyle = hitWhite ? "#FFFFFF" : "#B8975E";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(-10, -28);
-    ctx.lineTo(10, -28);
-    ctx.lineTo(12, -6);
-    ctx.lineTo(-12, -6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = hitWhite ? "#FFFFFF" : "#1E2F3C";
-    ctx.beginPath();
-    ctx.arc(0, -33, 9.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = hitWhite ? "#FFFFFF" : "#F4D484";
-    ctx.fillRect(p.facing > 0 ? 1 : -8, -36, 7, 4.5);
-    ctx.strokeStyle = "#D6B26D";
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(p.facing * 4, -20);
-    ctx.lineTo(p.facing * 15, -22);
-    ctx.stroke();
-  }
+  ctx.fillStyle = hitWhite ? "#FFFFFF" : "#283D4D";
+  ctx.strokeStyle = hitWhite ? "#FFFFFF" : "#B8975E";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-10, -28);
+  ctx.lineTo(10, -28);
+  ctx.lineTo(12, -6);
+  ctx.lineTo(-12, -6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = hitWhite ? "#FFFFFF" : "#1E2F3C";
+  ctx.beginPath();
+  ctx.arc(0, -33, 9.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = hitWhite ? "#FFFFFF" : "#F4D484";
+  ctx.fillRect(p.facing > 0 ? 1 : -8, -36, 7, 4.5);
+  ctx.strokeStyle = "#D6B26D";
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(p.facing * 4, -20);
+  ctx.lineTo(p.facing * 15, -22);
+  ctx.stroke();
   if (p.ventFlashTimer > 0) {
     ctx.strokeStyle = "rgba(205, 248, 255, 0.85)";
     ctx.lineWidth = 2.5;

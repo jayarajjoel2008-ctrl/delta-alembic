@@ -24,10 +24,8 @@ import { createPhaseRingSpring, stepPhaseRingSpring } from "./hudSpring.js";
 import { getPurificationPalette, ParticlePool } from "./particles.js";
 import {
   ANIME_AVATARS,
-  getCachedAvatarImage,
   renderAnimePresetSvg,
   renderAvatarHtml,
-  resolveAvatarCanvasAsset,
   sanitizeAvatar
 } from "./avatars.js";
 import { calculateRunScore, formatScore, getScoreGrade, getTotalScore } from "./scoring.js";
@@ -980,18 +978,6 @@ test("10 default anime avatars, custom avatar sanitization, and per-candidate av
   saveCandidateProfile(mockStorage, updated.profile);
   const loaded = loadCandidateProfile(mockStorage);
   assert.deepEqual(loaded.avatar, customAvatar);
-
-  // Canvas asset resolution produces valid data URLs & accent colors for preset and custom avatars
-  const presetAsset = resolveAvatarCanvasAsset(chosenAvatar);
-  assert.equal(presetAsset.kind, "preset");
-  assert.ok(presetAsset.src.startsWith("data:image/svg+xml;charset=utf-8,"));
-  assert.equal(presetAsset.accent, ANIME_AVATARS[4].accent);
-  assert.equal(getCachedAvatarImage(chosenAvatar).id, chosenAvatar.id);
-
-  const customAsset = resolveAvatarCanvasAsset(customAvatar);
-  assert.equal(customAsset.kind, "custom");
-  assert.equal(customAsset.src, customAvatar.dataUrl);
-  assert.equal(getCachedAvatarImage(null), null);
 });
 
 test("automatic gameplay score calculation updates total & lastScore dynamically across victories and attempts", () => {
