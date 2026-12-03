@@ -28,6 +28,7 @@ class ParticlePool {
   purificationPulse;
   elixirBursts;
   phaseRipples;
+  barrierVignette;
   siltDriftSlots;
   siltDrift;
   cursor = 0;
@@ -96,6 +97,16 @@ class ParticlePool {
       glow: defaultPal.glow,
       source: "phase_switch"
     }));
+    this.barrierVignette = {
+      active: false,
+      elapsed: 0,
+      duration: 0.42,
+      progress: 0,
+      phase: "cyan",
+      primary: defaultPal.fill,
+      bright: defaultPal.bright,
+      glow: defaultPal.glow
+    };
     this.siltDriftSlots = Array.from({ length: SILT_DRIFT_SLOTS }, () => ({
       active: false,
       x: 0,
@@ -149,6 +160,9 @@ class ParticlePool {
       this.phaseRipples[i].radius = 0;
       this.phaseRipples[i].innerRadius = 0;
     }
+    this.barrierVignette.active = false;
+    this.barrierVignette.elapsed = 0;
+    this.barrierVignette.progress = 0;
     for (let i = 0; i < SILT_DRIFT_SLOTS; i++) {
       this.siltDriftSlots[i].active = false;
       this.siltDriftSlots[i].alpha = 0;
@@ -259,6 +273,23 @@ class ParticlePool {
     ripple.glow = pal.glow;
     ripple.source = source;
     return ripple;
+  }
+  /**
+   * Triggers a subtle, short-lived radial vignette flash using the active phase color
+   * when the player successfully crosses an open phase barrier.
+   */
+  emitBarrierVignetteFlash(phase = "cyan") {
+    const pal = PHASE_PALETTE[phase] ?? PHASE_PALETTE.cyan;
+    const bv = this.barrierVignette;
+    bv.active = true;
+    bv.elapsed = 0;
+    bv.duration = 0.42;
+    bv.progress = 0;
+    bv.phase = phase;
+    bv.primary = pal.fill;
+    bv.bright = pal.bright;
+    bv.glow = pal.glow;
+    return bv;
   }
   /**
    * Triggers a screen-wide purification shockwave and color-matched particle cascade
@@ -390,6 +421,14 @@ class ParticlePool {
       ripple.innerRadius = innerEased * ripple.maxRadius * 0.9;
       if (ripple.elapsed >= ripple.duration) {
         ripple.active = false;
+      }
+    }
+    const bv = this.barrierVignette;
+    if (bv.active) {
+      bv.elapsed += Math.max(0, dt);
+      bv.progress = Math.min(1, bv.elapsed / bv.duration);
+      if (bv.elapsed >= bv.duration) {
+        bv.active = false;
       }
     }
     this.updateSiltDrift(dt);

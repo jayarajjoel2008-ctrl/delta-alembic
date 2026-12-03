@@ -18,7 +18,7 @@ import {
   HEAT_ABERRATION_THRESHOLD
 } from "./chromaticAberration.js";
 import { computeCoolingRateMetrics } from "./coolingRate.js";
-import { computePhaseSwitchEnergy, computePhaseSwitchShake } from "./renderer.js";
+import { computeBarrierVignetteMetrics, computePhaseSwitchEnergy, computePhaseSwitchShake } from "./renderer.js";
 import { createCursorState, resolveCursorPhase, stepCursorState } from "./cursorState.js";
 import { createPhaseRingSpring, stepPhaseRingSpring } from "./hudSpring.js";
 import { getPurificationPalette, ParticlePool } from "./particles.js";
@@ -862,4 +862,55 @@ test("phase-switch screen shake triggers shortly on phase flip, scales with swit
   assert.equal(afterDecay.y, 0);
   assert.equal(computePhaseSwitchShake(simHigh, true, false).active, false);
   assert.equal(computePhaseSwitchShake(simHigh, false, true).active, false);
+});
+
+test("phase-barrier radial vignette flash matches phase color, stays subtle, and is frame-rate independent", () => {
+  for (const phase of ["cyan", "amber", "red"]) {
+    const pool = new ParticlePool();
+    pool.emitBarrierVignetteFlash(phase);
+    assert.equal(pool.barrierVignette.active, true);
+    assert.equal(pool.barrierVignette.phase, phase);
+    assert.equal(pool.barrierVignette.primary, PHASE_PALETTE[phase].fill);
+
+    // Advance to peak (~0.06s)
+    pool.update(0.06);
+    const peakMetrics = computeBarrierVignetteMetrics(pool.barrierVignette, false);
+    assert.equal(peakMetrics.active, true);
+    assert.equal(peakMetrics.primary, PHASE_PALETTE[phase].fill);
+    assert.ok(peakMetrics.alpha > 0.1 && peakMetrics.alpha <= 0.24, "vignette flash must stay subtle");
+    assert.ok(peakMetrics.innerRadius >= 240, "center of playfield must stay clear");
+
+    // Reduced motion softens peak opacity and keeps static inner radius
+    const rmMetrics = computeBarrierVignetteMetrics(pool.barrierVignette, true);
+    assert.ok(rmMetrics.alpha > 0 && rmMetrics.alpha <= 0.14);
+  }
+
+  // Frame-rate independence: 0.20s simulated at 30Hz (6 steps), 60Hz (12 steps), and 120Hz (24 steps)
+  const pool30 = new ParticlePool();
+  const pool60 = new ParticlePool();
+  const pool120 = new ParticlePool();
+  pool30.emitBarrierVignetteFlash("amber");
+  pool60.emitBarrierVignetteFlash("amber");
+  pool120.emitBarrierVignetteFlash("amber");
+
+  for (let i = 0; i < 6; i++) pool30.update(0.2 / 6);
+  for (let i = 0; i < 12; i++) pool60.update(0.2 / 12);
+  for (let i = 0; i < 24; i++) pool120.update(0.2 / 24);
+
+  const m30 = computeBarrierVignetteMetrics(pool30.barrierVignette, false);
+  const m60 = computeBarrierVignetteMetrics(pool60.barrierVignette, false);
+  const m120 = computeBarrierVignetteMetrics(pool120.barrierVignette, false);
+
+  assert.ok(Math.abs(m30.alpha - m60.alpha) < 1e-9, "30Hz and 60Hz vignette alpha must match");
+  assert.ok(Math.abs(m60.alpha - m120.alpha) < 1e-9, "60Hz and 120Hz vignette alpha must match");
+  assert.ok(Math.abs(m30.innerRadius - m120.innerRadius) < 1e-9, "radial geometry must be frame-rate independent");
+
+  // Deactivates cleanly after duration (0.42s) and resets on clear()
+  pool60.update(0.3);
+  assert.equal(pool60.barrierVignette.active, false);
+  assert.equal(computeBarrierVignetteMetrics(pool60.barrierVignette, false).active, false);
+
+  pool30.clear();
+  assert.equal(pool30.barrierVignette.active, false);
+  assert.equal(pool30.barrierVignette.elapsed, 0);
 });

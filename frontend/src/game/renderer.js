@@ -327,6 +327,9 @@ function renderScene(ctx, sim, particles, vp, isTitleMode, chromaticAberration, 
   if (!isTitleMode && (sim.player.heat > 74 || sim.player.integrity === 1)) {
     drawCriticalVignette(ctx, sim);
   }
+  if (!isTitleMode && particles.barrierVignette?.active) {
+    drawBarrierVignetteFlash(ctx, particles, reducedMotion);
+  }
   const aberration = chromaticAberration ?? computeHeatChromaticAberration(
     sim.player.heat,
     sim.waterTime,
@@ -1245,6 +1248,68 @@ function drawSiltBasin(ctx, waterY, baseWaterY, tideAmplitude, t) {
   ctx.stroke();
   ctx.restore();
 }
+function computeBarrierVignetteMetrics(flash, reducedMotion = false) {
+  if (!flash || !flash.active || !(flash.duration > 0)) {
+    return {
+      active: false,
+      progress: 0,
+      alpha: 0,
+      innerRadius: 0,
+      outerRadius: 0,
+      primary: PHASE_PALETTE.cyan.fill,
+      bright: PHASE_PALETTE.cyan.bright,
+      glow: PHASE_PALETTE.cyan.glow,
+    };
+  }
+  const progress = Math.max(0, Math.min(1, flash.elapsed / flash.duration));
+  if (progress >= 1) {
+    return {
+      active: false,
+      progress: 1,
+      alpha: 0,
+      innerRadius: 0,
+      outerRadius: 0,
+      primary: flash.primary,
+      bright: flash.bright,
+      glow: flash.glow,
+    };
+  }
+  const attack = progress < 0.14 ? 1 - Math.pow(1 - progress / 0.14, 2) : 1;
+  const decay = progress < 0.14 ? 1 : Math.pow(1 - (progress - 0.14) / 0.86, 2.1);
+  const peakAlpha = reducedMotion ? 0.14 : 0.24;
+  const alpha = peakAlpha * attack * decay;
+  const pal = PHASE_PALETTE[flash.phase] ?? PHASE_PALETTE.cyan;
+
+  return {
+    active: alpha > 0.002,
+    progress,
+    alpha,
+    innerRadius: Math.min(WORLD_WIDTH, WORLD_HEIGHT) * (reducedMotion ? 0.38 : 0.34 + 0.08 * progress),
+    outerRadius: Math.hypot(WORLD_WIDTH / 2, WORLD_HEIGHT / 2) * 1.04,
+    primary: pal.fill,
+    bright: pal.bright,
+    glow: pal.glow,
+  };
+}
+function drawBarrierVignetteFlash(ctx, particles, reducedMotion = false) {
+  const m = computeBarrierVignetteMetrics(particles.barrierVignette, reducedMotion);
+  if (!m.active) return;
+
+  const cx = WORLD_WIDTH / 2;
+  const cy = WORLD_HEIGHT / 2;
+
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  ctx.globalAlpha = m.alpha;
+  const grad = ctx.createRadialGradient(cx, cy, m.innerRadius, cx, cy, m.outerRadius);
+  grad.addColorStop(0, "rgba(0, 0, 0, 0)");
+  grad.addColorStop(0.45, m.glow);
+  grad.addColorStop(0.84, m.primary);
+  grad.addColorStop(1, m.bright);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  ctx.restore();
+}
 function drawCriticalVignette(ctx, sim) {
   const heatFactor = Math.max(0, (sim.player.heat - 74) / 26);
   const lowHpFactor = sim.player.integrity === 1 ? 0.3 : 0;
@@ -1324,6 +1389,7 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 export {
+  computeBarrierVignetteMetrics,
   computePhaseSwitchEnergy,
   computePhaseSwitchShake,
   computeViewportTransform,

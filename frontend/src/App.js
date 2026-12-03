@@ -598,6 +598,7 @@ export function initApp() {
         const phase = ev.phase ?? sim.activePhase;
         const pal = PHASE_PALETTE[phase];
         particles.emitPhaseRipple(x, y, phase, 'barrier_pass');
+        particles.emitBarrierVignetteFlash(phase);
         particles.burst('elixir', x, y, 8, 45, 130, pal.bright, 2, 4, 0.24, 0.45);
       } else if (ev.kind === 'barrier_scorch') {
         const pal = PHASE_PALETTE[ev.phase ?? 'red'];
