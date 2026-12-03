@@ -10,15 +10,8 @@
     "lint": "node ../scripts/check-js.mjs",
     "test": "node --test src/game/physics.test.js"
   },
-  "dependencies": {
-    "lucide-react": "^0.546.0",
-    "motion": "^12.23.24",
-    "react": "^19.0.1",
-    "react-dom": "^19.0.1"
-  },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
-    "@vitejs/plugin-react": "^6.1.1",
     "tailwindcss": "^4.3.3",
     "vite": "^8.3.0"
   }

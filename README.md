@@ -4,7 +4,7 @@ A condense-driven 2D platformer set inside braided delta aqueducts. Condense vap
 
 ## Project Structure
 
-- `frontend/` — React, JavaScript (JSX), Tailwind CSS, HTML, and Vite web application (`http://localhost:3000`)
+- `frontend/` — Vanilla JavaScript, HTML, Tailwind CSS, and Vite web application (`http://localhost:3000`)
 - `backend/` — Express and JavaScript REST API & static asset server (`http://localhost:3001`)
 - `scripts/` — Root development runner
 
@@ -26,7 +26,7 @@ A condense-driven 2D platformer set inside braided delta aqueducts. Condense vap
 ## Scripts
 
 - `npm run dev` — Run frontend and backend concurrently in development mode
-- `npm run lint` — Syntax-check JavaScript/JSX across both `frontend` and `backend`
+- `npm run lint` — Syntax-check JavaScript across both `frontend` and `backend`
 - `npm test` — Run all unit and API integration tests
 - `npm run build` — Build `frontend/dist` and syntax-check `backend`
 - `npm start` — Run the production backend server (serves API and `frontend/dist`)

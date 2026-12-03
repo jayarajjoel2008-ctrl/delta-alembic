@@ -1,10 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 
 const frontendDir = path.resolve(import.meta.dirname, '..', 'frontend');
-const require = createRequire(path.join(frontendDir, 'package.json'));
-const esbuild = require('esbuild');
 
 function walk(dir) {
   const out = [];
@@ -13,7 +11,7 @@ function walk(dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       out.push(...walk(full));
-    } else if (entry.name.endsWith('.js') || entry.name.endsWith('.jsx')) {
+    } else if (entry.name.endsWith('.js') || entry.name.endsWith('.mjs')) {
       out.push(full);
     }
   }
@@ -22,10 +20,6 @@ function walk(dir) {
 
 const files = walk(frontendDir);
 for (const file of files) {
-  const code = fs.readFileSync(file, 'utf8');
-  esbuild.transformSync(code, {
-    loader: file.endsWith('.jsx') ? 'jsx' : 'js',
-    jsx: 'preserve',
-  });
+  execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' });
 }
-console.log(`Checked ${files.length} JS/JSX files in frontend/ with zero syntax errors.`);
+console.log(`Checked ${files.length} JS files in frontend/ with zero syntax errors.`);
