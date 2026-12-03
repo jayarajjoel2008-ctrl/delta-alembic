@@ -925,7 +925,8 @@ export default function App() {
         particlesRef.current,
         viewportRef.current,
         curStatus === 'landing' || curStatus === 'title',
-        aberrationMetrics
+        aberrationMetrics,
+        Boolean(reducedMotionQuery?.matches)
       );
       updateCursorFrame(rawDt, curStatus, sim);
       rafId = window.requestAnimationFrame(frame);

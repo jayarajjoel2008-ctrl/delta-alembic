@@ -25,6 +25,86 @@ export interface ViewportTransform {
   height: number;
 }
 
+export interface PhaseSwitchShakeMetrics {
+  active: boolean;
+  energy: number;
+  amplitude: number;
+  duration: number;
+  x: number;
+  y: number;
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+/**
+ * Computes normalized 0..1 energy for a phase switch from cycle tempo,
+ * barrier count, active phase color, flask heat, and active condensation.
+ */
+export function computePhaseSwitchEnergy(sim: SimulationState): number {
+  const tempoEnergy = Math.max(0.2, Math.min(1, (6.0 - sim.level.phaseDuration) / 3.4));
+  const barrierEnergy = Math.max(0.25, Math.min(1, sim.level.barriers.length / 4));
+  const phaseWeight =
+    sim.activePhase === 'red' ? 1.0 : sim.activePhase === 'amber' ? 0.72 : 0.48;
+  const heatResonance = clamp01(sim.player.heat / 100);
+  const condenseBoost = sim.player.condensing ? 0.15 : 0;
+
+  return Math.max(
+    0.15,
+    Math.min(
+      1,
+      tempoEnergy * 0.42 +
+        barrierEnergy * 0.28 +
+        phaseWeight * 0.18 +
+        heatResonance * 0.12 +
+        condenseBoost
+    )
+  );
+}
+
+/**
+ * Computes a subtle, short-lived screen shake immediately after a phase switch,
+ * scaled proportionally to the energy of the switch.
+ */
+export function computePhaseSwitchShake(
+  sim: SimulationState,
+  isTitleMode = false,
+  reducedMotion = false
+): PhaseSwitchShakeMetrics {
+  if (
+    isTitleMode ||
+    reducedMotion ||
+    sim.outcome !== 'none' ||
+    sim.elapsed < sim.level.phaseDuration ||
+    sim.phaseTimer < 0
+  ) {
+    return { active: false, energy: 0, amplitude: 0, duration: 0, x: 0, y: 0 };
+  }
+
+  const energy = computePhaseSwitchEnergy(sim);
+  const duration = 0.18 + 0.08 * energy;
+  if (sim.phaseTimer >= duration) {
+    return { active: false, energy, amplitude: 0, duration, x: 0, y: 0 };
+  }
+
+  const progress = sim.phaseTimer / duration;
+  const envelope = (1 - progress) * (1 - progress);
+  const amplitude = 0.75 + energy * 2.25;
+  const t = sim.phaseTimer;
+  const x = amplitude * envelope * (0.78 * Math.cos(t * 82) + 0.22 * Math.sin(t * 131));
+  const y = amplitude * envelope * (0.72 * Math.sin(t * 68 + 0.55) + 0.28 * Math.cos(t * 107)) * 0.85;
+
+  return {
+    active: true,
+    energy,
+    amplitude,
+    duration,
+    x,
+    y,
+  };
+}
+
 export function computeViewportTransform(canvasCssWidth: number, canvasCssHeight: number): ViewportTransform {
   const safeW = Math.max(1, canvasCssWidth);
   const safeH = Math.max(1, canvasCssHeight);
@@ -291,7 +371,8 @@ export function renderScene(
   particles: ParticlePool,
   vp: ViewportTransform,
   isTitleMode: boolean,
-  chromaticAberration?: ChromaticAberrationMetrics
+  chromaticAberration?: ChromaticAberrationMetrics,
+  reducedMotion = false
 ): void {
   const { width, height, scale, offsetX, offsetY } = vp;
 
@@ -301,10 +382,13 @@ export function renderScene(
   ctx.fillRect(0, 0, width, height);
   drawViewportPhaseRippleAmbient(ctx, particles, vp);
 
-  // Subtle camera shake (quadratic trauma)
+  // Subtle camera shake (quadratic trauma + short-lived phase-switch tremor)
   const shakeMag = sim.shakeTrauma * sim.shakeTrauma * 12;
-  const shakeX = shakeMag > 0.1 ? (Math.random() * 2 - 1) * shakeMag : 0;
-  const shakeY = shakeMag > 0.1 ? (Math.random() * 2 - 1) * shakeMag : 0;
+  const traumaX = shakeMag > 0.1 ? (Math.random() * 2 - 1) * shakeMag : 0;
+  const traumaY = shakeMag > 0.1 ? (Math.random() * 2 - 1) * shakeMag : 0;
+  const phaseShake = computePhaseSwitchShake(sim, isTitleMode, reducedMotion);
+  const shakeX = traumaX + phaseShake.x;
+  const shakeY = traumaY + phaseShake.y;
 
   ctx.translate(offsetX + shakeX * scale, offsetY + shakeY * scale);
   ctx.scale(scale, scale);

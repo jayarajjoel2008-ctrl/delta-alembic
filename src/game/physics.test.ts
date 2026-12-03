@@ -19,6 +19,7 @@ import {
   HEAT_ABERRATION_THRESHOLD,
 } from './chromaticAberration';
 import { computeCoolingRateMetrics } from './coolingRate';
+import { computePhaseSwitchEnergy, computePhaseSwitchShake } from './renderer';
 import { createCursorState, resolveCursorPhase, stepCursorState } from './cursorState';
 import { createPhaseRingSpring, stepPhaseRingSpring } from './hudSpring';
 import { getPurificationPalette, ParticlePool } from './particles';
@@ -954,6 +955,75 @@ test('cool-down rate HUD metrics reflect passive/cascade cooling and fade out wh
   const holdSnap = buildHudSnapshot(sim);
   assert.equal(holdSnap.condenseHeld, true);
 });
+
+test('phase-switch screen shake triggers shortly on phase flip, scales with switch energy, and respects reduced motion', () => {
+  // Stage 1 (slow 5.5s cycle, 1 barrier) vs Stage 10 (fast 2.75s cycle, 4 barriers)
+  const simLow = createSimulationState(LEVELS[0]);
+  const simHigh = createSimulationState(LEVELS[9]);
+
+  // Before the first phase switch occurs, shake is inactive
+  stepSimulation(simLow, createIdleInput(), 1.0, false);
+  const beforeSwitch = computePhaseSwitchShake(simLow, false, false);
+  assert.equal(beforeSwitch.active, false);
+  assert.equal(beforeSwitch.x, 0);
+  assert.equal(beforeSwitch.y, 0);
+
+  // Advance Stage 1 past its first phase switch (phaseDuration = 5.5s)
+  let switchedLow = false;
+  for (let i = 0; i < 300; i++) {
+    const events = stepSimulation(simLow, createIdleInput(), 0.02, false);
+    if (events.some((e) => e.kind === 'phase_switch')) {
+      switchedLow = true;
+      break;
+    }
+  }
+  assert.ok(switchedLow, 'Stage 1 should emit phase_switch');
+  const shakeLow = computePhaseSwitchShake(simLow, false, false);
+  assert.equal(shakeLow.active, true);
+  assert.ok(shakeLow.amplitude > 0.7 && shakeLow.amplitude < 2.2, 'Stage 1 switch shake should stay subtle');
+  assert.ok(Math.hypot(shakeLow.x, shakeLow.y) > 0.1, 'shake offset should be non-zero right after switch');
+
+  // Advance Stage 10 past its first phase switch, then boost heat/condensing right at the switch
+  let switchedHigh = false;
+  for (let i = 0; i < 200; i++) {
+    const stepInput = createIdleInput();
+    if (simHigh.phaseTimer >= simHigh.level.phaseDuration - 0.04) {
+      simHigh.player.heat = 75;
+      stepInput.condenseHeld = true;
+    }
+    const events = stepSimulation(simHigh, stepInput, 0.02, false);
+    if (events.some((e) => e.kind === 'phase_switch')) {
+      switchedHigh = true;
+      break;
+    }
+  }
+  assert.ok(switchedHigh, 'Stage 10 should emit phase_switch');
+  const shakeHigh = computePhaseSwitchShake(simHigh, false, false);
+  assert.equal(shakeHigh.active, true);
+  assert.ok(
+    computePhaseSwitchEnergy(simHigh) > computePhaseSwitchEnergy(simLow),
+    'faster/multi-barrier heated switch should have higher switch energy'
+  );
+  assert.ok(
+    shakeHigh.amplitude > shakeLow.amplitude,
+    'higher-energy switch should produce stronger shake amplitude'
+  );
+  assert.ok(shakeHigh.amplitude <= 3.0, 'switch shake must remain subtle (<=3px)');
+
+  // Short-lived: decays cleanly to inactive after ~0.3s
+  for (let i = 0; i < 20; i++) {
+    stepSimulation(simLow, createIdleInput(), 0.02, false);
+  }
+  const afterDecay = computePhaseSwitchShake(simLow, false, false);
+  assert.equal(afterDecay.active, false);
+  assert.equal(afterDecay.x, 0);
+  assert.equal(afterDecay.y, 0);
+
+  // Suppressed in title mode and under reduced motion
+  assert.equal(computePhaseSwitchShake(simHigh, true, false).active, false);
+  assert.equal(computePhaseSwitchShake(simHigh, false, true).active, false);
+});
+
 
 
 
