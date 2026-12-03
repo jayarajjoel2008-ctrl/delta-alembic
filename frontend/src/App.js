@@ -16,6 +16,7 @@ import {
   recordBackendStageCleared,
 } from './game/api.js';
 import { SoundEngine } from './game/audio.js';
+import { getCachedAvatarImage } from './game/avatars.js';
 import { computeHeatChromaticAberration } from './game/chromaticAberration.js';
 import { computeCoolingRateMetrics } from './game/coolingRate.js';
 import { createCursorState, resolveCursorPhase, stepCursorState } from './game/cursorState.js';
@@ -288,6 +289,9 @@ export function initApp() {
   function handleCompleteProfile(profile) {
     saveCandidateProfile(getSafeStorage(), profile);
     void pushBackendProfile(profile);
+    if (profile?.avatar) {
+      getCachedAvatarImage(profile.avatar);
+    }
     candidateProfile = profile;
     clearHeldInputs();
     syncBodyState('title');
@@ -362,7 +366,10 @@ export function initApp() {
     }
   }
 
-  // Initial mount render + backend hydration
+  // Initial mount render + avatar preload + backend hydration
+  if (candidateProfile?.avatar) {
+    getCachedAvatarImage(candidateProfile.avatar);
+  }
   syncBodyState(status);
 
   (async () => {
@@ -375,6 +382,9 @@ export function initApp() {
     let changed = false;
     if (remoteProfile) {
       saveCandidateProfile(safeStorage, remoteProfile);
+      if (remoteProfile.avatar) {
+        getCachedAvatarImage(remoteProfile.avatar);
+      }
       candidateProfile = remoteProfile;
       changed = true;
     } else if (candidateProfile) {
@@ -857,7 +867,8 @@ export function initApp() {
       viewport,
       status === 'landing' || status === 'title',
       aberrationMetrics,
-      Boolean(reducedMotionQuery?.matches)
+      Boolean(reducedMotionQuery?.matches),
+      candidateProfile?.avatar ?? null
     );
     updateCursorFrame(rawDt);
     window.requestAnimationFrame(frame);

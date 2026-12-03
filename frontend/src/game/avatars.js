@@ -244,7 +244,7 @@ export function renderAnimePresetSvg(presetId, size = 48) {
   const a = getAnimeAvatarById(presetId);
   const gradId = `av-grad-${a.id}`;
   return `
-    <svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true" class="w-full h-full block shrink-0">
+    <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true" class="w-full h-full block shrink-0">
       <defs>
         <linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stop-color="${a.bgFrom}" />
@@ -287,6 +287,53 @@ export function renderAvatarHtml(avatar, { size = 40, alt = 'Candidate avatar' }
     return `<img src="${safe.dataUrl}" alt="${safeAlt}" class="w-full h-full object-cover block rounded-full" />`;
   }
   return renderAnimePresetSvg(safe.id, size);
+}
+
+const avatarImageCache = new Map();
+
+/**
+ * Resolves a candidate's avatar into a cacheable image source + rim accent color
+ * suitable for Canvas 2D rendering during gameplay.
+ */
+export function resolveAvatarCanvasAsset(avatar) {
+  const safe = sanitizeAvatar(avatar);
+  if (safe.kind === 'custom') {
+    const fallback = getAnimeAvatarById(safe.presetFallbackId);
+    return {
+      key: `custom:${safe.dataUrl}`,
+      kind: 'custom',
+      src: safe.dataUrl,
+      accent: fallback.accent,
+      id: fallback.id,
+    };
+  }
+  const preset = getAnimeAvatarById(safe.id);
+  const svg = renderAnimePresetSvg(preset.id, 64).trim();
+  return {
+    key: `preset:${preset.id}`,
+    kind: 'preset',
+    src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+    accent: preset.accent,
+    id: preset.id,
+  };
+}
+
+export function getCachedAvatarImage(avatar) {
+  if (!avatar) return null;
+  const asset = resolveAvatarCanvasAsset(avatar);
+  if (typeof Image === 'undefined') {
+    return { ...asset, image: null, ready: false };
+  }
+  let entry = avatarImageCache.get(asset.key);
+  if (!entry) {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = asset.src;
+    entry = { ...asset, image: img };
+    avatarImageCache.set(asset.key, entry);
+  }
+  const ready = Boolean(entry.image && entry.image.complete && entry.image.naturalWidth > 0);
+  return { ...entry, ready };
 }
 
 /**
