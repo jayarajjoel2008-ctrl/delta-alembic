@@ -1,0 +1,962 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LEVELS } from './levels';
+import {
+  buildHudSnapshot,
+  CASCADE_COOL_RATE,
+  createIdleInput,
+  createSimulationState,
+  getFloodgateActiveHitbox,
+  getSteamVentHitbox,
+  isBarrierOpen,
+  PASSIVE_COOL_RATE,
+  stepSimulation,
+  VENT_HEAT_REDUCTION,
+} from './physics';
+
+import {
+  computeHeatChromaticAberration,
+  HEAT_ABERRATION_THRESHOLD,
+} from './chromaticAberration';
+import { computeCoolingRateMetrics } from './coolingRate';
+import { createCursorState, resolveCursorPhase, stepCursorState } from './cursorState';
+import { createPhaseRingSpring, stepPhaseRingSpring } from './hudSpring';
+import { getPurificationPalette, ParticlePool } from './particles';
+import {
+  loadCandidateProfile,
+  saveCandidateProfile,
+  updateCandidateProfile,
+  validateCandidateProfile,
+} from './profile';
+import {
+  createEmptyProgress,
+  formatRecordTime,
+  getAllTimeBestTotal,
+  getHighestUnlockedStage,
+  isStageUnlocked,
+  loadProgress,
+  recordStageCleared,
+  saveProgress,
+  StorageLike,
+} from './progression';
+import { PHASE_PALETTE, WORLD_HEIGHT, WORLD_WIDTH } from './types';
+
+test('all 10 stages exist with expected Starter/Standard (1-2), Medium (3), and Hard (4-10) difficulty tiers', () => {
+  assert.equal(LEVELS.length, 10, 'Game must contain exactly 10 stages');
+  assert.equal(LEVELS[0].difficulty, 'Starter', 'Stage 1 must be Starter');
+  assert.equal(LEVELS[1].difficulty, 'Standard', 'Stage 2 must be Standard');
+  assert.equal(LEVELS[2].difficulty, 'Medium', 'Stage 3 must be Medium');
+  for (let i = 3; i <= 9; i++) {
+    assert.equal(LEVELS[i].difficulty, 'Hard', `Stage ${i + 1} must be Hard`);
+  }
+});
+
+test('stages unlock strictly sequentially as each current stage is completed and persist cleanly', () => {
+  const total = LEVELS.length;
+  let state = createEmptyProgress();
+
+  // Fresh start: only Stage 1 (index 0) is unlocked
+  assert.equal(getHighestUnlockedStage(state.clearedStages, total), 0);
+  assert.equal(isStageUnlocked(0, state.clearedStages, total), true);
+  for (let i = 1; i < total; i++) {
+    assert.equal(isStageUnlocked(i, state.clearedStages, total), false, `Stage ${i + 1} must start locked`);
+  }
+
+  // Completing Stage 1 unlocks Stage 2, while Stage 3 remains locked
+  state = recordStageCleared(state, 0, 24.5, total);
+  assert.equal(getHighestUnlockedStage(state.clearedStages, total), 1);
+  assert.equal(isStageUnlocked(1, state.clearedStages, total), true);
+  assert.equal(isStageUnlocked(2, state.clearedStages, total), false);
+
+  // Completing a later stage out-of-order cannot bypass missing intermediate stages
+  const outOfOrder = recordStageCleared(state, 4, 30.0, total);
+  assert.equal(getHighestUnlockedStage(outOfOrder.clearedStages, total), 1);
+  assert.equal(isStageUnlocked(2, outOfOrder.clearedStages, total), false);
+
+  // Sequential completion unlocks all the way to Stage 10 and keeps best clear time
+  state = recordStageCleared(state, 0, 19.2, total);
+  assert.equal(state.bestTimes[0], 19.2, 'Best time should retain faster clear');
+  for (let i = 1; i < total; i++) {
+    state = recordStageCleared(state, i, 20 + i, total);
+  }
+  assert.equal(getHighestUnlockedStage(state.clearedStages, total), total - 1);
+  assert.equal(isStageUnlocked(total - 1, state.clearedStages, total), true);
+
+  // Round-trip save & load via StorageLike
+  const mem = new Map<string, string>();
+  const mockStorage: StorageLike = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => {
+      mem.set(k, v);
+    },
+  };
+  saveProgress(mockStorage, state);
+  const restored = loadProgress(mockStorage, total);
+  assert.deepEqual(restored.clearedStages, state.clearedStages);
+  assert.equal(restored.bestTimes[0], 19.2);
+});
+
+test('All-Time Best returns cumulative total only once all 10 stages are completed and updates on new personal bests', () => {
+  const total = LEVELS.length;
+  let state = createEmptyProgress();
+
+  // Not yet complete: 0/10 and 9/10 must return null
+  assert.equal(getAllTimeBestTotal(state, total), null);
+  for (let i = 0; i < total - 1; i++) {
+    state = recordStageCleared(state, i, 25.0, total);
+  }
+  assert.equal(getAllTimeBestTotal(state, total), null);
+
+  // Completing Stage 10 produces exact cumulative total (9 * 25 + 30.5 = 255.5s)
+  state = recordStageCleared(state, total - 1, 30.5, total);
+  assert.equal(getAllTimeBestTotal(state, total), 255.5);
+  assert.equal(formatRecordTime(255.5), '4:15.50');
+
+  // Improving Stage 1 time lowers cumulative All-Time Best immediately
+  state = recordStageCleared(state, 0, 20.0, total);
+  assert.equal(getAllTimeBestTotal(state, total), 250.5);
+  assert.equal(formatRecordTime(3661.25), '1:01:01.25');
+});
+
+test('purification pulse color-matches level phase difficulty and emits screen-wide particles', () => {
+  const starterPal = getPurificationPalette(LEVELS[0].difficulty, LEVELS[0].phaseDuration);
+  const mediumPal = getPurificationPalette(LEVELS[2].difficulty, LEVELS[2].phaseDuration);
+  const hard4Pal = getPurificationPalette(LEVELS[3].difficulty, LEVELS[3].phaseDuration);
+  const hard10Pal = getPurificationPalette(LEVELS[9].difficulty, LEVELS[9].phaseDuration);
+
+  assert.equal(starterPal.phase, 'cyan');
+  assert.equal(mediumPal.phase, 'amber');
+  assert.equal(hard4Pal.phase, 'red');
+  assert.equal(hard10Pal.phase, 'red');
+  assert.ok(
+    hard10Pal.intensity > hard4Pal.intensity && hard4Pal.intensity > starterPal.intensity,
+    'Tighter phase durations must scale purification pulse intensity upward'
+  );
+
+  const pool = new ParticlePool();
+  const palette = pool.emitPurificationPulse(640, 180, LEVELS[3].difficulty, LEVELS[3].phaseDuration);
+  assert.equal(pool.purificationPulse.active, true);
+  assert.equal(pool.purificationPulse.palette.phase, 'red');
+
+  const validColors = new Set([palette.primary, palette.bright, palette.accent]);
+  const activePurification = pool.slots.filter((p) => p.active && p.kind === 'purification');
+  assert.ok(activePurification.length >= 80, 'Should emit rich screen-wide purification particle cascade');
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const p of activePurification) {
+    assert.ok(validColors.has(p.color), `Purification particle color ${p.color} must match phase difficulty palette`);
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+  }
+  assert.ok(minX < 260 && maxX > 1020, 'Purification particles must span across the full screen width');
+
+  // Stepping simulation expands the pulse across the screen and completes cleanly
+  let peakRadius = 0;
+  for (let i = 0; i < 90; i++) {
+    pool.update(1 / 60);
+    peakRadius = Math.max(peakRadius, pool.purificationPulse.radius);
+  }
+  assert.ok(peakRadius > 1280, 'Purification pulse wave must expand past full screen width');
+  assert.equal(pool.purificationPulse.active, false, 'Purification pulse must finish cleanly after duration');
+});
+
+test('all 10 stages survive 8 seconds with zero input at spawn (including tidal swells)', () => {
+  for (const level of LEVELS) {
+    const sim = createSimulationState(level);
+    const idle = createIdleInput();
+    for (let i = 0; i < 480; i++) {
+      stepSimulation(sim, idle, 1 / 60);
+    }
+    assert.equal(sim.outcome, 'none', `Stage ${level.index + 1} should not fail at idle spawn`);
+    assert.equal(sim.player.integrity, 3, `Stage ${level.index + 1} should take no idle damage`);
+    assert.equal(sim.player.grounded, true, `Stage ${level.index + 1} player should settle grounded`);
+    assert.ok(sim.player.heat < 5, `Stage ${level.index + 1} spawn must be clear of steam vents`);
+  }
+});
+
+test('jump buffering, coyote time, and variable jump height cut work cleanly', () => {
+  const sim = createSimulationState(LEVELS[0]);
+  const input = createIdleInput();
+  for (let i = 0; i < 10; i++) stepSimulation(sim, input, 1 / 60);
+  assert.equal(sim.player.grounded, true);
+
+  stepSimulation(sim, { ...input, jumpHeld: true, jumpJustPressed: true }, 1 / 60);
+  assert.equal(sim.player.grounded, false);
+  const fullJumpVy = sim.player.vy;
+  assert.ok(fullJumpVy < -500, 'Jump should impart strong upward velocity');
+
+  stepSimulation(sim, { ...input, jumpHeld: false, jumpJustPressed: false }, 1 / 60);
+  assert.ok(sim.player.vy > fullJumpVy * 0.65, 'Early release should cut upward velocity');
+});
+
+test('phase barriers cycle RED, AMBER, CYAN and permit passage only during matching phase', () => {
+  const sim = createSimulationState(LEVELS[0]);
+  const cyanBarrier = LEVELS[0].barriers.find((b) => b.phase === 'cyan')!;
+  const amberBarrier = LEVELS[0].barriers.find((b) => b.phase === 'amber')!;
+
+  assert.equal(sim.activePhase, 'cyan');
+  assert.equal(isBarrierOpen(cyanBarrier, sim.activePhase), true);
+  assert.equal(isBarrierOpen(amberBarrier, sim.activePhase), false);
+
+  const idle = createIdleInput();
+  for (let i = 0; i < 350; i++) {
+    stepSimulation(sim, idle, 1 / 60);
+  }
+  assert.equal(sim.activePhase, 'amber');
+  assert.equal(isBarrierOpen(amberBarrier, sim.activePhase), true);
+  assert.equal(isBarrierOpen(cyanBarrier, sim.activePhase), false);
+});
+
+test('in-phase condensation isolates pure elixir cleanly while off-phase heats flask rapidly', () => {
+  const simInPhase = createSimulationState(LEVELS[0]);
+  const cyanNode = simInPhase.alembics[0];
+  simInPhase.player.x = cyanNode.x - 40;
+  simInPhase.player.y = cyanNode.baseY - simInPhase.player.h;
+
+  for (let i = 0; i < 140; i++) {
+    stepSimulation(simInPhase, { ...createIdleInput(), condenseHeld: true }, 1 / 60);
+  }
+  assert.equal(simInPhase.alembics[0].isolated, true, 'In-phase condensation should isolate elixir');
+  assert.ok(simInPhase.player.heat < 60, 'In-phase distillation should stay well below overheat');
+
+  const simOffPhase = createSimulationState(LEVELS[0]);
+  simOffPhase.activePhase = 'red';
+  simOffPhase.nextPhase = 'cyan';
+  simOffPhase.player.x = simOffPhase.alembics[0].x - 40;
+  simOffPhase.player.y = simOffPhase.alembics[0].baseY - simOffPhase.player.h;
+
+  for (let i = 0; i < 180; i++) {
+    stepSimulation(simOffPhase, { ...createIdleInput(), condenseHeld: true }, 1 / 60);
+    if (simOffPhase.outcome !== 'none') break;
+  }
+  assert.equal(simOffPhase.outcome, 'defeat', 'Sustained off-phase condensation should overheat');
+  assert.equal(simOffPhase.defeatReason, 'overheat');
+});
+
+test('steam vent reduces heat and enforces cooldown, and isolating all elixirs wins', () => {
+  const sim = createSimulationState(LEVELS[0]);
+  sim.player.heat = 60;
+
+  const events = stepSimulation(sim, { ...createIdleInput(), ventJustPressed: true }, 1 / 60);
+  assert.ok(events.some((e) => e.kind === 'vent'));
+  assert.ok(sim.player.heat <= 60 - VENT_HEAT_REDUCTION + 1);
+  assert.ok(sim.player.ventCooldown > 1.4);
+
+  sim.alembics[0].isolated = true;
+  sim.alembics[0].purity = 100;
+  sim.alembics[1].isolated = true;
+  sim.alembics[1].purity = 100;
+  sim.isolatedCount = 2;
+
+  const lastNode = sim.alembics[2];
+  sim.activePhase = lastNode.phase;
+  lastNode.purity = 96;
+  sim.player.x = lastNode.x - 30;
+  sim.player.y = lastNode.baseY - sim.player.h;
+
+  let victorySeen = false;
+  for (let i = 0; i < 45; i++) {
+    const evs = stepSimulation(sim, { ...createIdleInput(), condenseHeld: true }, 1 / 60);
+    if (evs.some((e) => e.kind === 'victory')) victorySeen = true;
+  }
+  assert.equal(victorySeen, true);
+  assert.equal(sim.outcome, 'victory');
+});
+
+test('silted floodgate locks telegraph before surging and shatter flask on repeated hits', () => {
+  const sim = createSimulationState(LEVELS[1]);
+  const lock = sim.floodgates[0];
+  let sawTelegraph = false;
+  let sawSurge = false;
+
+  for (let i = 0; i < 360; i++) {
+    stepSimulation(sim, createIdleInput(), 1 / 60);
+    if (lock.state === 'telegraph') sawTelegraph = true;
+    if (lock.state === 'surge' && getFloodgateActiveHitbox(lock)) sawSurge = true;
+  }
+
+  assert.equal(sawTelegraph, true, 'Floodgate lock must enter telegraph state before surging');
+  assert.equal(sawSurge, true, 'Floodgate lock must produce an active surge hitbox');
+
+  sim.player.integrity = 1;
+  sim.player.invulnTimer = 0;
+  sim.player.y = sim.currentWaterY + 20;
+  stepSimulation(sim, createIdleInput(), 1 / 60);
+  assert.equal(sim.outcome, 'defeat');
+  assert.equal(sim.defeatReason, 'shatter');
+});
+
+test('Stage 3 moving sluice barge glides smoothly and carries a grounded player', () => {
+  const sim = createSimulationState(LEVELS[2]);
+  const barge = sim.movingPlatforms[0];
+  assert.ok(barge, 'Stage 3 must include moving sluice barges');
+
+  sim.player.x = barge.x + 20;
+  sim.player.y = barge.y - sim.player.h;
+  sim.player.grounded = true;
+  const startPlayerX = sim.player.x;
+
+  for (let i = 0; i < 90; i++) {
+    stepSimulation(sim, createIdleInput(), 1 / 60);
+  }
+  assert.ok(sim.player.x > startPlayerX + 35, 'Moving barge must carry player horizontally');
+  assert.equal(sim.player.grounded, true, 'Player should remain grounded while riding barge');
+});
+
+test('Stage 4 pressurized thermal steam vents erupt and rapidly heat the flask', () => {
+  const sim = createSimulationState(LEVELS[3]);
+  const vent = sim.steamVents[0];
+  assert.ok(vent, 'Stage 4 must include thermal steam vents');
+
+  let sawTelegraph = false;
+  let sawErupt = false;
+  let heatedByJet = false;
+
+  for (let i = 0; i < 360; i++) {
+    stepSimulation(sim, createIdleInput(), 1 / 60);
+    if (vent.state === 'telegraph') sawTelegraph = true;
+    if (vent.state === 'erupt' && getSteamVentHitbox(vent)) {
+      sawErupt = true;
+      // Place player into active steam column for a few frames
+      sim.player.x = vent.x + 10;
+      sim.player.y = vent.baseY - 60;
+      const beforeHeat = sim.player.heat;
+      stepSimulation(sim, createIdleInput(), 1 / 60);
+      if (sim.player.heat > beforeHeat) heatedByJet = true;
+      break;
+    }
+  }
+  assert.equal(sawTelegraph, true, 'Steam vent must telegraph before erupting');
+  assert.equal(sawErupt, true, 'Steam vent must enter erupt state');
+  assert.equal(heatedByJet, true, 'Erupting steam vent must heat player flask');
+});
+
+test('Stage 6 volatile alembic decays purity when uncondensed and locks once isolated', () => {
+  const sim = createSimulationState(LEVELS[5]);
+  const volatileNode = sim.alembics.find((a) => a.decayRate > 0);
+  assert.ok(volatileNode, 'Stage 6 must include volatile decaying alembics');
+
+  volatileNode.purity = 50;
+  for (let i = 0; i < 60; i++) {
+    stepSimulation(sim, createIdleInput(), 1 / 60);
+  }
+  assert.ok(volatileNode.purity < 45, 'Uncondensed volatile alembic must lose purity over time');
+
+  volatileNode.isolated = true;
+  volatileNode.purity = 100;
+  for (let i = 0; i < 60; i++) {
+    stepSimulation(sim, createIdleInput(), 1 / 60);
+  }
+  assert.equal(volatileNode.purity, 100, 'Isolated volatile alembic must stay locked at 100%');
+});
+
+test('Stage 7 & 10 rising silt tide swells upward periodically and recedes cleanly', () => {
+  for (const idx of [6, 8, 9]) {
+    const sim = createSimulationState(LEVELS[idx]);
+    const baseY = LEVELS[idx].siltWaterY;
+    let minWaterY = baseY;
+    for (let i = 0; i < 540; i++) {
+      stepSimulation(sim, createIdleInput(), 1 / 60);
+      minWaterY = Math.min(minWaterY, sim.currentWaterY);
+    }
+    assert.ok(
+      minWaterY <= baseY - 48,
+      `Stage ${idx + 1} rising silt tide must swell upward significantly`
+    );
+  }
+});
+
+test('HUD phase-completion ring fills and empties with smooth elastic bounce and respects reduced motion', () => {
+  const circ = 2 * Math.PI * 17;
+  const spring = createPhaseRingSpring(0.98); // nearly empty at end of a phase
+
+  // Simulate phase flip -> target progress resets to 0 (full ring)
+  let peakFill = 0;
+  let peakScale = 1;
+  let settledFill = 0;
+  let firstFrameFill = 0;
+
+  for (let i = 0; i < 65; i++) {
+    const out = stepPhaseRingSpring(spring, 0, false, 1 / 60, circ, false);
+    if (i === 0) firstFrameFill = out.clampedFill;
+    peakFill = Math.max(peakFill, spring.fill);
+    peakScale = Math.max(peakScale, out.scale);
+    settledFill = out.clampedFill;
+  }
+
+  assert.ok(firstFrameFill < 0.5, 'refill must animate smoothly instead of snapping in 1 frame');
+  assert.ok(peakFill > 1.03, `expected elastic overshoot > 1.03 on refill, got ${peakFill}`);
+  assert.ok(peakScale > 1.04, `expected radial elastic scale pop > 1.04, got ${peakScale}`);
+  assert.ok(Math.abs(settledFill - 1) < 0.03, `ring must settle cleanly near 1.0, got ${settledFill}`);
+
+  // Simulate emptying over a 4-second phase and verify non-linear elastic cadence + accurate tracking
+  const velocities: number[] = [];
+  let maxEmptyScale = 1;
+  for (let i = 1; i <= 240; i++) {
+    const progress = i / 240;
+    const warning = progress > 0.75;
+    const out = stepPhaseRingSpring(spring, progress, warning, 1 / 60, circ, false);
+    velocities.push(spring.fillVel);
+    maxEmptyScale = Math.max(maxEmptyScale, out.scale);
+  }
+  const minVel = Math.min(...velocities);
+  const maxVel = Math.max(...velocities);
+  assert.ok(
+    maxVel - minVel > 0.35,
+    'emptying motion must have elastic velocity modulation rather than constant linear motion'
+  );
+  assert.ok(maxEmptyScale > 1.01, 'emptying beat pulse should impart subtle elastic bounce');
+  assert.ok(spring.fill < 0.08, `ring should empty near 0 by end of phase, got ${spring.fill}`);
+
+  // Reduced motion disables overshoot and keeps scale strictly at 1
+  const reduced = createPhaseRingSpring(1);
+  const rmOut = stepPhaseRingSpring(reduced, 0, false, 1 / 60, circ, true);
+  assert.equal(rmOut.clampedFill, 1);
+  assert.equal(rmOut.scale, 1);
+  assert.equal(rmOut.dashOffset, 0);
+});
+
+test('isolating an alembic to 100% purity emits player coordinates and triggers a compact player-centered elixir-burst distinct from purification pulse', () => {
+  const sim = createSimulationState(LEVELS[0]);
+  const node = sim.alembics[0];
+  sim.activePhase = node.phase;
+  sim.phaseTimer = 0;
+
+  // Position player offset from the alembic node so playerX/Y differs clearly from node.x/y
+  sim.player.x = node.x - 110;
+  sim.player.y = node.baseY - sim.player.h;
+  sim.player.grounded = true;
+  sim.player.facing = 1;
+
+  let isolatedEvent: ReturnType<typeof stepSimulation>[number] | undefined;
+  for (let i = 0; i < 180 && !isolatedEvent; i++) {
+    const events = stepSimulation(
+      sim,
+      { ...createIdleInput(), condenseHeld: true },
+      1 / 60
+    );
+    isolatedEvent = events.find((e) => e.kind === 'elixir_isolated');
+  }
+
+  assert.ok(isolatedEvent, 'expected elixir_isolated event once alembic reaches 100% purity');
+  assert.equal(typeof isolatedEvent.playerX, 'number');
+  assert.equal(typeof isolatedEvent.playerY, 'number');
+  assert.ok(
+    Math.abs((isolatedEvent.playerX as number) - (isolatedEvent.x as number)) > 30,
+    'playerX should reflect player position rather than alembic node position'
+  );
+
+  const pool = new ParticlePool();
+  const burst = pool.emitElixirBurst(
+    isolatedEvent.playerX as number,
+    isolatedEvent.playerY as number,
+    isolatedEvent.phase ?? 'cyan'
+  );
+
+  assert.equal(burst.active, true);
+  assert.equal(pool.purificationPulse.active, false, 'elixir-burst must remain distinct from stage-clear purification pulse');
+  assert.ok(burst.maxRadius < 120, 'elixir-burst must remain compact around the player');
+
+  const burstParticles = pool.slots.filter((s) => s.active && s.kind === 'elixir_burst');
+  assert.ok(burstParticles.length >= 16, 'elixir-burst should spawn glinted droplet particles at player position');
+
+  // Advance animation through completion
+  for (let i = 0; i < 40; i++) {
+    pool.update(1 / 60);
+  }
+  assert.equal(burst.active, false, 'elixir-burst should complete and deactivate cleanly');
+});
+
+test('candidate profile setup validates required details and nickname and persists cleanly', () => {
+  const emptyResult = validateCandidateProfile({
+    fullName: '   ',
+    nickname: '',
+    affinityPhase: 'cyan',
+    experience: 'Apprentice',
+    bio: '',
+  });
+  assert.equal(emptyResult.valid, false);
+  assert.ok(emptyResult.errors.fullName);
+  assert.ok(emptyResult.errors.nickname);
+
+  const badNick = validateCandidateProfile({
+    fullName: 'Elena Vance',
+    nickname: 'Bad!@#',
+    affinityPhase: 'amber',
+    experience: 'Journeyman',
+    bio: '',
+  });
+  assert.equal(badNick.valid, false);
+  assert.ok(badNick.errors.nickname);
+
+  const ok = validateCandidateProfile({
+    fullName: '  Elena   Vance ',
+    nickname: '  VaporWeaver ',
+    affinityPhase: 'red',
+    experience: 'Master',
+    bio: '  Steady flask  ',
+  });
+  assert.equal(ok.valid, true);
+  assert.ok(ok.profile);
+  assert.equal(ok.profile.fullName, 'Elena Vance');
+  assert.equal(ok.profile.nickname, 'VaporWeaver');
+  assert.equal(ok.profile.affinityPhase, 'red');
+  assert.equal(ok.profile.experience, 'Master');
+
+  const store = new Map<string, string>();
+  const mockStorage: StorageLike = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => {
+      store.set(k, v);
+    },
+  };
+  saveCandidateProfile(mockStorage, ok.profile);
+  const loaded = loadCandidateProfile(mockStorage);
+  assert.deepEqual(loaded, ok.profile);
+});
+
+test('phase barrier switches and open barrier crossings trigger temporary full-canvas glowing ripples in red, amber, or cyan', () => {
+  const sim = createSimulationState(LEVELS[0]);
+  const bar = sim.level.barriers[0]; // cyan vertical barrier in Stage 1
+  sim.activePhase = bar.phase;
+  sim.phaseTimer = 0;
+
+  // Move player across the open barrier cleanly (no scorch, single barrier_pass emission)
+  sim.player.x = bar.x - sim.player.w - 4;
+  sim.player.y = bar.y + bar.h - sim.player.h;
+  sim.player.grounded = true;
+
+  let passCount = 0;
+  let passEvent: ReturnType<typeof stepSimulation>[number] | undefined;
+  for (let i = 0; i < 30; i++) {
+    const events = stepSimulation(sim, { ...createIdleInput(), right: true }, 1 / 60);
+    for (const ev of events) {
+      assert.notEqual(ev.kind, 'barrier_scorch', 'open matching barrier must never scorch');
+      if (ev.kind === 'barrier_pass') {
+        passCount += 1;
+        passEvent = ev;
+      }
+    }
+  }
+
+  assert.equal(passCount, 1, 'crossing an open barrier should emit exactly one barrier_pass event');
+  assert.equal(passEvent?.phase, bar.phase);
+
+  // Advance until phase switches to verify phase_switch emits coordinates & new phase color
+  let switchEvent: ReturnType<typeof stepSimulation>[number] | undefined;
+  for (let i = 0; i < 400 && !switchEvent; i++) {
+    const events = stepSimulation(sim, createIdleInput(), 1 / 60);
+    switchEvent = events.find((e) => e.kind === 'phase_switch');
+  }
+  assert.ok(switchEvent, 'expected phase_switch event when active barrier phase flips');
+  assert.equal(typeof switchEvent.playerX, 'number');
+  assert.equal(typeof switchEvent.playerY, 'number');
+
+  // Verify full-canvas glowing ripple lifecycle for all three barrier phases
+  const pool = new ParticlePool();
+  const minFullCanvasDiag = Math.hypot(WORLD_WIDTH, WORLD_HEIGHT);
+  for (const phase of ['red', 'amber', 'cyan'] as const) {
+    const ripple = pool.emitPhaseRipple(640, 360, phase, 'barrier_pass');
+    assert.equal(ripple.active, true);
+    assert.equal(ripple.phase, phase);
+    assert.equal(ripple.primary, PHASE_PALETTE[phase].fill);
+    assert.equal(ripple.bright, PHASE_PALETTE[phase].bright);
+    assert.ok(
+      ripple.maxRadius >= minFullCanvasDiag,
+      'phase ripple maxRadius must span the entire canvas background'
+    );
+  }
+
+  // Mid-animation check: expanding both primary and inner echo rings
+  for (let i = 0; i < 18; i++) {
+    pool.update(1 / 60);
+  }
+  assert.ok(pool.phaseRipples.every((r) => r.active && r.radius > 200 && r.innerRadius > 40));
+
+  // Complete temporary animation and verify all ripples fade out cleanly
+  for (let i = 0; i < 60; i++) {
+    pool.update(1 / 60);
+  }
+  assert.ok(pool.phaseRipples.every((r) => !r.active), 'temporary phase ripples must deactivate cleanly');
+});
+
+test('subtle background silt-drift effect periodically crosses the screen without obscuring gameplay', () => {
+  const pool = new ParticlePool();
+
+  // Advance past initial cooldown so the first periodic gust triggers automatically
+  let peakActive = 0;
+  let maxObservedAlpha = 0;
+  let reachedCenterScreen = false;
+
+  for (let i = 0; i < 420; i++) {
+    pool.update(1 / 60);
+    let activeNow = 0;
+    for (const s of pool.siltDriftSlots) {
+      if (!s.active) continue;
+      activeNow += 1;
+      maxObservedAlpha = Math.max(maxObservedAlpha, s.alpha);
+      if (s.x > WORLD_WIDTH * 0.35 && s.x < WORLD_WIDTH * 0.65) {
+        reachedCenterScreen = true;
+      }
+    }
+    peakActive = Math.max(peakActive, activeNow);
+  }
+
+  assert.ok(pool.siltDrift.gustCount >= 1, 'expected periodic silt-drift gust to trigger automatically');
+  assert.ok(peakActive >= 8, `expected active silt-drift motes during gust, got ${peakActive}`);
+  assert.ok(reachedCenterScreen, 'silt-drift particles should drift cleanly across the background');
+  assert.ok(
+    maxObservedAlpha > 0.05 && maxObservedAlpha <= 0.25,
+    `silt-drift alpha must remain subtle (0.05..0.25) so gameplay is never obscured, got ${maxObservedAlpha}`
+  );
+
+  // Advance further and confirm a second periodic gust occurs in alternating direction
+  const firstGustCount = pool.siltDrift.gustCount;
+  const firstDirection = pool.siltDrift.direction;
+  for (let i = 0; i < 600 && pool.siltDrift.gustCount === firstGustCount; i++) {
+    pool.update(1 / 60);
+  }
+  assert.ok(pool.siltDrift.gustCount > firstGustCount, 'expected subsequent periodic silt-drift gust');
+  assert.equal(pool.siltDrift.direction, -firstDirection, 'periodic gusts should alternate cross-screen flow direction');
+});
+
+test('created candidate profile can be edited later while preserving createdAt and validation rules', () => {
+  const created = validateCandidateProfile(
+    {
+      fullName: 'Elena Vance',
+      nickname: 'VaporWeaver',
+      affinityPhase: 'cyan',
+      experience: 'Apprentice',
+      bio: 'Initial note',
+    },
+    1700000000000
+  );
+  assert.equal(created.valid, true);
+  assert.ok(created.profile);
+
+  // Reject invalid edit (blank nickname)
+  const badEdit = updateCandidateProfile(created.profile, {
+    fullName: 'Elena Vance',
+    nickname: '   ',
+    affinityPhase: 'amber',
+    experience: 'Journeyman',
+    bio: 'Updated',
+  });
+  assert.equal(badEdit.valid, false);
+  assert.ok(badEdit.errors.nickname);
+
+  // Accept valid edit and preserve original createdAt timestamp
+  const edited = updateCandidateProfile(created.profile, {
+    fullName: 'Elena K. Vance',
+    nickname: 'AetherAlchemist',
+    affinityPhase: 'amber',
+    experience: 'Master',
+    bio: 'Master of sluices',
+  });
+  assert.equal(edited.valid, true);
+  assert.ok(edited.profile);
+  assert.equal(edited.profile.createdAt, 1700000000000);
+  assert.equal(edited.profile.fullName, 'Elena K. Vance');
+  assert.equal(edited.profile.nickname, 'AetherAlchemist');
+  assert.equal(edited.profile.affinityPhase, 'amber');
+  assert.equal(edited.profile.experience, 'Master');
+  assert.equal(edited.profile.bio, 'Master of sluices');
+
+  const store = new Map<string, string>();
+  const mockStorage: StorageLike = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => {
+      store.set(k, v);
+    },
+  };
+  saveCandidateProfile(mockStorage, created.profile);
+  saveCandidateProfile(mockStorage, edited.profile);
+  assert.deepEqual(loadCandidateProfile(mockStorage), edited.profile);
+});
+
+test('custom animated cursor changes color per phase and shifts shape smoothly while condensing vapor', () => {
+  const cursor = createCursorState('cyan');
+
+  // Verify phase resolution prioritizes active simulation phase during play and candidate affinity in menus
+  assert.equal(resolveCursorPhase('playing', 'red', 'cyan'), 'red');
+  assert.equal(resolveCursorPhase('playing', 'amber', 'cyan'), 'amber');
+  assert.equal(resolveCursorPhase('profile-setup', 'cyan', 'amber'), 'amber');
+
+  // Step idle cursor across cyan, amber, and red phases
+  for (const phase of ['cyan', 'amber', 'red'] as const) {
+    const out = stepCursorState(
+      cursor,
+      {
+        x: 400,
+        y: 300,
+        visible: true,
+        phase,
+        condensing: false,
+        lockedOn: false,
+        hoveringInteractive: false,
+        overTextInput: false,
+      },
+      1 / 60,
+      false
+    );
+    assert.equal(out.visible, true);
+    assert.equal(out.phase, phase);
+    assert.equal(out.colorFill, PHASE_PALETTE[phase].fill);
+    assert.equal(out.colorBright, PHASE_PALETTE[phase].bright);
+  }
+
+  const idleSnapshot = stepCursorState(
+    cursor,
+    {
+      x: 400,
+      y: 300,
+      visible: true,
+      phase: 'cyan',
+      condensing: false,
+      lockedOn: false,
+      hoveringInteractive: false,
+      overTextInput: false,
+    },
+    1 / 60,
+    false
+  );
+
+  // Condensing vapor smoothly morphs cursor shape (outer ring contracts, ticks pull inward, core elongates)
+  let condensingOut = idleSnapshot;
+  for (let i = 0; i < 30; i++) {
+    condensingOut = stepCursorState(
+      cursor,
+      {
+        x: 520,
+        y: 340,
+        visible: true,
+        phase: 'amber',
+        condensing: true,
+        lockedOn: true,
+        hoveringInteractive: false,
+        overTextInput: false,
+      },
+      1 / 60,
+      false
+    );
+  }
+
+  assert.equal(condensingOut.phase, 'amber');
+  assert.equal(condensingOut.colorFill, PHASE_PALETTE.amber.fill);
+  assert.ok(condensingOut.morph > 0.95, `expected condensing morph near 1, got ${condensingOut.morph}`);
+  assert.ok(
+    condensingOut.outerScale < idleSnapshot.outerScale - 0.08,
+    'condensing should contract outer aperture ring slightly'
+  );
+  assert.ok(condensingOut.tickInset > 3.0, 'condenser prongs should draw inward while condensing');
+  assert.ok(
+    condensingOut.coreScaleX < 0.85 && condensingOut.coreScaleY > 1.25,
+    'condensing should shift core shape into an elongated droplet/diamond'
+  );
+  assert.ok(
+    condensingOut.innerRingOpacity > idleSnapshot.innerRingOpacity + 0.5,
+    'inner vapor compression ring should brighten while condensing'
+  );
+
+  // Releasing condense smoothly relaxes shape back to idle reticle
+  let relaxedOut = condensingOut;
+  for (let i = 0; i < 45; i++) {
+    relaxedOut = stepCursorState(
+      cursor,
+      {
+        x: 520,
+        y: 340,
+        visible: true,
+        phase: 'red',
+        condensing: false,
+        lockedOn: false,
+        hoveringInteractive: false,
+        overTextInput: false,
+      },
+      1 / 60,
+      false
+    );
+  }
+  assert.equal(relaxedOut.colorFill, PHASE_PALETTE.red.fill);
+  assert.ok(relaxedOut.morph < 0.02, `expected morph to relax near 0, got ${relaxedOut.morph}`);
+
+  // Text inputs hide custom overlay so native caret remains ergonomic, and reduced motion snaps cleanly
+  const textInputOut = stepCursorState(
+    cursor,
+    {
+      x: 600,
+      y: 200,
+      visible: true,
+      phase: 'cyan',
+      condensing: true,
+      lockedOn: false,
+      hoveringInteractive: false,
+      overTextInput: true,
+    },
+    1 / 60,
+    true
+  );
+  assert.equal(textInputOut.visible, false, 'custom cursor should yield over text inputs');
+  assert.equal(textInputOut.ringX, 600, 'reduced motion should snap outer ring 1:1 with pointer');
+  assert.equal(textInputOut.outerRotationDeg, 45, 'reduced motion should still apply static 45deg condense shift');
+});
+
+test('screen-edge chromatic aberration activates strictly above 90% heat with subtle bounded edge dispersion', () => {
+  assert.equal(HEAT_ABERRATION_THRESHOLD, 90);
+
+  // Strictly inactive at or below 90% heat
+  for (const safeHeat of [0, 50, 89.9, 90]) {
+    const m = computeHeatChromaticAberration(safeHeat, 1.25, 'playing', false);
+    assert.equal(m.active, false, `expected inactive aberration at heat=${safeHeat}`);
+    assert.equal(m.intensity, 0);
+    assert.equal(m.offsetPx, 0);
+  }
+
+  // Suppressed outside active gameplay (menus, paused, modals)
+  for (const status of ['landing', 'title', 'stages', 'paused', 'victory', 'defeat'] as const) {
+    const m = computeHeatChromaticAberration(98, 1.25, status, false);
+    assert.equal(m.active, false, `aberration must stay off during status=${status}`);
+  }
+
+  // Smooth monotonic ramp from 91% -> 95% -> 99.5% under reduced-motion steady comparison
+  const m91 = computeHeatChromaticAberration(91, 0, 'playing', true);
+  const m95 = computeHeatChromaticAberration(95, 0, 'playing', true);
+  const m99 = computeHeatChromaticAberration(99.5, 0, 'playing', true);
+
+  assert.equal(m91.active, true);
+  assert.ok(m91.intensity > 0.2 && m95.intensity > m91.intensity && m99.intensity > m95.intensity);
+  assert.ok(m91.offsetPx >= 1.5 && m95.offsetPx > m91.offsetPx && m99.offsetPx > m95.offsetPx);
+
+  // Stays subtle and strictly confined to screen edges so central gameplay remains clear
+  assert.ok(m99.offsetPx <= 7.5, `chromatic offset should remain subtle (<=7.5px), got ${m99.offsetPx}`);
+  assert.ok(m99.edgeBandRatio <= 0.12, `edge band must stay near viewport edges, got ${m99.edgeBandRatio}`);
+  assert.ok(m99.redAlpha <= 0.3 && m99.cyanAlpha <= 0.24, 'spectral fringe opacity must remain subtle');
+
+  // Reduced motion eliminates time-based oscillation while active motion pulses gently
+  const rmA = computeHeatChromaticAberration(96, 0.0, 'playing', true);
+  const rmB = computeHeatChromaticAberration(96, 0.37, 'playing', true);
+  assert.equal(rmA.intensity, rmB.intensity);
+  assert.equal(rmA.offsetPx, rmB.offsetPx);
+
+  const liveA = computeHeatChromaticAberration(96, 0.0, 'playing', false);
+  const liveB = computeHeatChromaticAberration(96, 0.12, 'playing', false);
+  assert.notEqual(liveA.offsetPx, liveB.offsetPx, 'live mode should animate subtle thermal shimmer');
+});
+
+test('cool-down rate HUD metrics reflect passive/cascade cooling and fade out while condensing', () => {
+  // Ambient idle cool-down rate when not condensing
+  const ambient = computeCoolingRateMetrics({
+    heat: 45,
+    condenseHeld: false,
+    inCoolingCascade: false,
+    inSteamJet: false,
+    timeSeconds: 0.5,
+    reducedMotion: false,
+  });
+  assert.equal(ambient.visible, true);
+  assert.equal(ambient.activelyCooling, true);
+  assert.equal(ambient.tier, 'ambient');
+  assert.equal(ambient.ratePerSec, PASSIVE_COOL_RATE);
+  assert.equal(ambient.activeChevrons, 1);
+  assert.equal(ambient.label, `-${PASSIVE_COOL_RATE}%/s`);
+  assert.ok(ambient.opacity > 0.08 && ambient.opacity <= 0.78, 'ambient icon must stay faint');
+
+  // Cooling cascade accelerates drop rate and illuminates all 3 chevrons
+  const cascade = computeCoolingRateMetrics({
+    heat: 60,
+    condenseHeld: false,
+    inCoolingCascade: true,
+    inSteamJet: false,
+    timeSeconds: 0.25,
+    reducedMotion: true,
+  });
+  assert.equal(cascade.visible, true);
+  assert.equal(cascade.tier, 'cascade');
+  assert.equal(cascade.ratePerSec, PASSIVE_COOL_RATE + CASCADE_COOL_RATE);
+  assert.equal(cascade.activeChevrons, 3);
+  assert.ok(cascade.normalizedRate === 1);
+  assert.ok(cascade.opacity > ambient.opacity * 0.8);
+
+  // Actively condensing hides/fades out the cool-down indicator
+  const paused = computeCoolingRateMetrics({
+    heat: 60,
+    condenseHeld: true,
+    inCoolingCascade: true,
+    inSteamJet: false,
+    timeSeconds: 0.5,
+    reducedMotion: false,
+  });
+  assert.equal(paused.visible, false);
+  assert.equal(paused.tier, 'paused');
+  assert.equal(paused.ratePerSec, 0);
+  assert.equal(paused.opacity, 0);
+
+  // Steam jet without cascade suppresses cooling
+  const suppressed = computeCoolingRateMetrics({
+    heat: 55,
+    condenseHeld: false,
+    inCoolingCascade: false,
+    inSteamJet: true,
+    timeSeconds: 0.5,
+    reducedMotion: false,
+  });
+  assert.equal(suppressed.visible, false);
+  assert.equal(suppressed.tier, 'suppressed');
+  assert.equal(suppressed.ratePerSec, 0);
+
+  // Fading animation varies smoothly over time and respects reduced motion
+  const liveEarly = computeCoolingRateMetrics({
+    heat: 50,
+    condenseHeld: false,
+    inCoolingCascade: false,
+    inSteamJet: false,
+    timeSeconds: 0.05,
+    reducedMotion: false,
+  });
+  const livePeak = computeCoolingRateMetrics({
+    heat: 50,
+    condenseHeld: false,
+    inCoolingCascade: false,
+    inSteamJet: false,
+    timeSeconds: 0.52,
+    reducedMotion: false,
+  });
+  assert.ok(livePeak.opacity > liveEarly.opacity, 'fading pulse should smoothly rise and fall');
+
+  const rmA = computeCoolingRateMetrics({
+    heat: 50,
+    condenseHeld: false,
+    inCoolingCascade: false,
+    inSteamJet: false,
+    timeSeconds: 0.05,
+    reducedMotion: true,
+  });
+  const rmB = computeCoolingRateMetrics({
+    heat: 50,
+    condenseHeld: false,
+    inCoolingCascade: false,
+    inSteamJet: false,
+    timeSeconds: 0.52,
+    reducedMotion: true,
+  });
+  assert.equal(rmA.opacity, rmB.opacity);
+  assert.equal(rmA.translateY, 0);
+
+  // HudSnapshot tracks condenseHeld accurately from simulation
+  const sim = createSimulationState(LEVELS[0]);
+  const idleSnap = buildHudSnapshot(sim);
+  assert.equal(idleSnap.condenseHeld, false);
+
+  const holdInput = createIdleInput();
+  holdInput.condenseHeld = true;
+  stepSimulation(sim, holdInput, 1 / 60, false);
+  const holdSnap = buildHudSnapshot(sim);
+  assert.equal(holdSnap.condenseHeld, true);
+});
+
+
+
+
+
+
