@@ -7,18 +7,13 @@ import test from 'node:test';
 import { createBackendApp } from './app.js';
 import { StateStore } from './store.js';
 
-async function requestJson(
-  baseUrl: string,
-  method: string,
-  route: string,
-  body?: unknown
-): Promise<{ status: number; data: Record<string, unknown> }> {
+async function requestJson(baseUrl, method, route, body) {
   const response = await fetch(`${baseUrl}${route}`, {
     method,
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  const data = (await response.json()) as Record<string, unknown>;
+  const data = await response.json();
   return { status: response.status, data };
 }
 
@@ -30,7 +25,7 @@ test('backend health, profile validation & persistence, and sequential stage pro
   const app = createBackendApp({ store });
   const server = http.createServer(app);
 
-  await new Promise<void>((resolve) => {
+  await new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => resolve());
   });
 
@@ -67,7 +62,7 @@ test('backend health, profile validation & persistence, and sequential stage pro
       bio: 'Delta navigator',
     });
     assert.equal(createdProfile.status, 200);
-    const saved = createdProfile.data.profile as { createdAt: number; nickname: string };
+    const saved = createdProfile.data.profile;
     assert.equal(saved.nickname, 'Lyra_01');
 
     const updatedProfile = await requestJson(baseUrl, 'PUT', '/api/profile', {
@@ -78,7 +73,7 @@ test('backend health, profile validation & persistence, and sequential stage pro
       bio: 'Apex alchemist',
     });
     assert.equal(updatedProfile.status, 200);
-    const updated = updatedProfile.data.profile as { createdAt: number; nickname: string };
+    const updated = updatedProfile.data.profile;
     assert.equal(updated.nickname, 'Lyra_Prime');
     assert.equal(updated.createdAt, saved.createdAt);
 
@@ -94,7 +89,7 @@ test('backend health, profile validation & persistence, and sequential stage pro
       clearTime: 24.2,
     });
     assert.equal(clear0.status, 200);
-    const prog0 = clear0.data.progress as { clearedStages: number[]; bestTimes: Record<string, number> };
+    const prog0 = clear0.data.progress;
     assert.deepEqual(prog0.clearedStages, [0]);
     assert.equal(prog0.bestTimes['0'], 24.2);
 
@@ -103,7 +98,7 @@ test('backend health, profile validation & persistence, and sequential stage pro
       clearTime: 19.7,
     });
     assert.equal(clear0Faster.status, 200);
-    const prog0Faster = clear0Faster.data.progress as { bestTimes: Record<string, number> };
+    const prog0Faster = clear0Faster.data.progress;
     assert.equal(prog0Faster.bestTimes['0'], 19.7);
 
     // 4. Reloading StateStore from disk restores persisted profile and progress
@@ -112,7 +107,7 @@ test('backend health, profile validation & persistence, and sequential stage pro
     assert.deepEqual(reloaded.getProgress().clearedStages, [0]);
     assert.equal(reloaded.getProgress().bestTimes[0], 19.7);
   } finally {
-    await new Promise<void>((resolve, reject) => {
+    await new Promise((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
     fs.rmSync(tmpDir, { recursive: true, force: true });

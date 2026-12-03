@@ -1,61 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export type PhaseColor = 'red' | 'amber' | 'cyan';
-export type ExperienceLevel = 'Apprentice' | 'Journeyman' | 'Master';
-
-export interface CandidateProfile {
-  fullName: string;
-  nickname: string;
-  affinityPhase: PhaseColor;
-  experience: ExperienceLevel;
-  bio: string;
-  createdAt: number;
-}
-
-export interface ProfileDraft {
-  fullName: string;
-  nickname: string;
-  affinityPhase: PhaseColor;
-  experience: ExperienceLevel;
-  bio: string;
-}
-
-export interface ProfileValidationErrors {
-  fullName?: string;
-  nickname?: string;
-}
-
-export interface ProfileValidationResult {
-  valid: boolean;
-  errors: ProfileValidationErrors;
-  profile?: CandidateProfile;
-}
-
-export interface ProgressState {
-  clearedStages: number[];
-  bestTimes: Record<number, number>;
-}
-
-export interface PersistedAppState {
-  profile: CandidateProfile | null;
-  progress: ProgressState;
-}
-
 export const TOTAL_STAGES = 10;
 
-const VALID_PHASES: readonly PhaseColor[] = ['cyan', 'amber', 'red'];
-const VALID_EXPERIENCES: readonly ExperienceLevel[] = ['Apprentice', 'Journeyman', 'Master'];
+const VALID_PHASES = ['cyan', 'amber', 'red'];
+const VALID_EXPERIENCES = ['Apprentice', 'Journeyman', 'Master'];
 const NICKNAME_PATTERN = /^[A-Za-z0-9 _-]+$/;
 
-export function createEmptyProgress(): ProgressState {
+export function createEmptyProgress() {
   return { clearedStages: [], bestTimes: {} };
 }
 
-export function validateProfileDraft(
-  draft: Partial<ProfileDraft>,
-  existingCreatedAt?: number
-): ProfileValidationResult {
+export function validateProfileDraft(draft, existingCreatedAt) {
   const rawName = typeof draft.fullName === 'string' ? draft.fullName : '';
   const rawNick = typeof draft.nickname === 'string' ? draft.nickname : '';
   const rawBio = typeof draft.bio === 'string' ? draft.bio : '';
@@ -63,7 +19,7 @@ export function validateProfileDraft(
   const fullName = rawName.trim().replace(/\s+/g, ' ');
   const nickname = rawNick.trim().replace(/\s+/g, ' ');
   const bio = rawBio.trim().slice(0, 60);
-  const errors: ProfileValidationErrors = {};
+  const errors = {};
 
   if (!fullName) {
     errors.fullName = 'Please enter your full name.';
@@ -87,13 +43,11 @@ export function validateProfileDraft(
     return { valid: false, errors };
   }
 
-  const affinityPhase: PhaseColor = VALID_PHASES.includes(draft.affinityPhase as PhaseColor)
-    ? (draft.affinityPhase as PhaseColor)
+  const affinityPhase = VALID_PHASES.includes(draft.affinityPhase)
+    ? draft.affinityPhase
     : 'cyan';
-  const experience: ExperienceLevel = VALID_EXPERIENCES.includes(
-    draft.experience as ExperienceLevel
-  )
-    ? (draft.experience as ExperienceLevel)
+  const experience = VALID_EXPERIENCES.includes(draft.experience)
+    ? draft.experience
     : 'Apprentice';
 
   const createdAt =
@@ -115,12 +69,12 @@ export function validateProfileDraft(
   };
 }
 
-export function sanitizeProgress(raw: unknown, totalStages = TOTAL_STAGES): ProgressState {
+export function sanitizeProgress(raw, totalStages = TOTAL_STAGES) {
   if (!raw || typeof raw !== 'object') {
     return createEmptyProgress();
   }
-  const obj = raw as Partial<ProgressState>;
-  const clearedSet = new Set<number>();
+  const obj = raw;
+  const clearedSet = new Set();
 
   if (Array.isArray(obj.clearedStages)) {
     for (const item of obj.clearedStages) {
@@ -130,7 +84,7 @@ export function sanitizeProgress(raw: unknown, totalStages = TOTAL_STAGES): Prog
     }
   }
 
-  const bestTimes: Record<number, number> = {};
+  const bestTimes = {};
   if (obj.bestTimes && typeof obj.bestTimes === 'object') {
     for (const [k, v] of Object.entries(obj.bestTimes)) {
       const idx = Number(k);
@@ -153,9 +107,9 @@ export function sanitizeProgress(raw: unknown, totalStages = TOTAL_STAGES): Prog
   };
 }
 
-export function mergeProgress(a: ProgressState, b: ProgressState): ProgressState {
-  const clearedSet = new Set<number>([...a.clearedStages, ...b.clearedStages]);
-  const bestTimes: Record<number, number> = { ...a.bestTimes };
+export function mergeProgress(a, b) {
+  const clearedSet = new Set([...a.clearedStages, ...b.clearedStages]);
+  const bestTimes = { ...a.bestTimes };
   for (const [k, v] of Object.entries(b.bestTimes)) {
     const idx = Number(k);
     const prev = bestTimes[idx];
@@ -168,7 +122,7 @@ export function mergeProgress(a: ProgressState, b: ProgressState): ProgressState
   };
 }
 
-export function getHighestUnlockedStage(clearedStages: number[], totalStages = TOTAL_STAGES): number {
+export function getHighestUnlockedStage(clearedStages, totalStages = TOTAL_STAGES) {
   if (totalStages <= 0) return 0;
   const clearedSet = new Set(clearedStages);
   let unlocked = 0;
@@ -178,11 +132,7 @@ export function getHighestUnlockedStage(clearedStages: number[], totalStages = T
   return unlocked;
 }
 
-export function isStageUnlocked(
-  stageIdx: number,
-  clearedStages: number[],
-  totalStages = TOTAL_STAGES
-): boolean {
+export function isStageUnlocked(stageIdx, clearedStages, totalStages = TOTAL_STAGES) {
   if (stageIdx < 0 || stageIdx >= totalStages) return false;
   return stageIdx <= getHighestUnlockedStage(clearedStages, totalStages);
 }
@@ -191,22 +141,19 @@ export function isStageUnlocked(
  * File-backed JSON store for candidate profile and stage progression.
  */
 export class StateStore {
-  private readonly filePath: string;
-  private state: PersistedAppState;
-
-  constructor(filePath: string) {
+  constructor(filePath) {
     this.filePath = filePath;
     this.state = this.loadFromDisk();
   }
 
-  private loadFromDisk(): PersistedAppState {
+  loadFromDisk() {
     try {
       if (!fs.existsSync(this.filePath)) {
         return { profile: null, progress: createEmptyProgress() };
       }
       const raw = fs.readFileSync(this.filePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<PersistedAppState>;
-      let profile: CandidateProfile | null = null;
+      const parsed = JSON.parse(raw);
+      let profile = null;
       if (parsed.profile && typeof parsed.profile === 'object') {
         const validated = validateProfileDraft(parsed.profile, parsed.profile.createdAt);
         if (validated.valid && validated.profile) {
@@ -220,7 +167,7 @@ export class StateStore {
     }
   }
 
-  private persistToDisk(): void {
+  persistToDisk() {
     const dir = path.dirname(this.filePath);
     fs.mkdirSync(dir, { recursive: true });
     const tempPath = `${this.filePath}.tmp`;
@@ -228,11 +175,11 @@ export class StateStore {
     fs.renameSync(tempPath, this.filePath);
   }
 
-  getProfile(): CandidateProfile | null {
+  getProfile() {
     return this.state.profile;
   }
 
-  saveProfile(draft: Partial<ProfileDraft>): ProfileValidationResult {
+  saveProfile(draft) {
     const existingCreatedAt = this.state.profile?.createdAt;
     const result = validateProfileDraft(draft, existingCreatedAt);
     if (!result.valid || !result.profile) {
@@ -243,17 +190,17 @@ export class StateStore {
     return result;
   }
 
-  clearProfile(): null {
+  clearProfile() {
     this.state = { ...this.state, profile: null };
     this.persistToDisk();
     return null;
   }
 
-  getProgress(): ProgressState {
+  getProgress() {
     return this.state.progress;
   }
 
-  replaceOrMergeProgress(incoming: unknown): ProgressState {
+  replaceOrMergeProgress(incoming) {
     const sanitized = sanitizeProgress(incoming);
     const merged = mergeProgress(this.state.progress, sanitized);
     this.state = { ...this.state, progress: merged };
@@ -261,7 +208,7 @@ export class StateStore {
     return merged;
   }
 
-  recordStageCleared(stageIdx: number, clearTime: number): { ok: true; progress: ProgressState } | { ok: false; error: string } {
+  recordStageCleared(stageIdx, clearTime) {
     if (
       !Number.isInteger(stageIdx) ||
       stageIdx < 0 ||
@@ -287,7 +234,7 @@ export class StateStore {
         ? Math.min(prevBest, clearTime)
         : clearTime;
 
-    const progress: ProgressState = {
+    const progress = {
       clearedStages,
       bestTimes: {
         ...this.state.progress.bestTimes,

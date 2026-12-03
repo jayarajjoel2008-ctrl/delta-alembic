@@ -5,11 +5,10 @@ const rootDir = path.resolve(import.meta.dirname, '..');
 const backendDir = path.join(rootDir, 'backend');
 const frontendDir = path.join(rootDir, 'frontend');
 
-const tsxCli = path.join(backendDir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const viteCli = path.join(frontendDir, 'node_modules', 'vite', 'bin', 'vite.js');
 
 const children = [
-  spawn(process.execPath, [tsxCli, 'watch', 'src/index.ts'], {
+  spawn(process.execPath, ['--watch', 'src/index.js'], {
     cwd: backendDir,
     stdio: ['ignore', 'inherit', 'inherit'],
   }),

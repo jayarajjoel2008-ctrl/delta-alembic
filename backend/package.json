@@ -4,20 +4,14 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "build": "tsc",
-    "start": "node dist/index.js",
-    "lint": "tsc --noEmit",
-    "test": "tsx --test src/backend.test.ts"
+    "dev": "node --watch src/index.js",
+    "build": "node --check src/index.js && node --check src/app.js && node --check src/store.js",
+    "start": "node src/index.js",
+    "lint": "node --check src/index.js && node --check src/app.js && node --check src/store.js && node --check src/backend.test.js",
+    "test": "node --test src/backend.test.js"
   },
   "dependencies": {
     "dotenv": "^17.2.3",
     "express": "^4.21.2"
-  },
-  "devDependencies": {
-    "@types/express": "^4.17.21",
-    "@types/node": "^22.14.0",
-    "tsx": "^4.21.0",
-    "typescript": "^7.0.2"
   }
 }
