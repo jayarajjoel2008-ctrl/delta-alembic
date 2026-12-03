@@ -1,10 +1,21 @@
+import { renderAvatarHtml } from '../game/avatars.js';
 import { formatRecordTime } from '../game/progression.js';
+import { formatScore } from '../game/scoring.js';
 import { PHASE_PALETTE } from '../game/types.js';
 import { escapeHtml } from './dom.js';
 
 export function renderTitleOverlay(
   container,
-  { candidateProfile, allTimeBest, clearedCount, totalStages, onStart, onEditProfile }
+  {
+    candidateProfile,
+    allTimeBest,
+    totalScore,
+    lastScore,
+    clearedCount,
+    totalStages,
+    onStart,
+    onEditProfile,
+  }
 ) {
   const phasePal = candidateProfile ? PHASE_PALETTE[candidateProfile.affinityPhase] : null;
   const candidateBlock =
@@ -13,6 +24,13 @@ export function renderTitleOverlay(
           data-testid="active-candidate"
           class="mt-2.5 inline-flex flex-wrap items-center justify-center gap-2.5 text-xs sm:text-sm font-medium tracking-wide text-[#CBD7DE]"
         >
+          <span
+            data-testid="title-candidate-avatar"
+            class="w-9 h-9 rounded-full border-2 overflow-hidden shrink-0 bg-[#0D1720] shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+            style="border-color: ${phasePal.bright}"
+          >
+            ${renderAvatarHtml(candidateProfile.avatar, { size: 36, alt: `${candidateProfile.nickname} avatar` })}
+          </span>
           <p class="inline-flex items-center">
             <span class="uppercase tracking-[0.14em] text-[11px] text-[#A89A7E] mr-2">Candidate</span>
             <span class="font-display font-semibold text-[#F4EBD9]">${escapeHtml(candidateProfile.nickname)}</span>
@@ -38,6 +56,14 @@ export function renderTitleOverlay(
     allTimeBest !== null
       ? `All-Time Best across all ${totalStages} stages: ${formatRecordTime(allTimeBest)}`
       : `All-Time Best: Not yet set (${clearedCount} of ${totalStages} stages completed)`;
+
+  const hasAnyScore = totalScore > 0 || (typeof lastScore === 'number' && lastScore >= 0);
+  const displayScore = totalScore > 0 ? totalScore : (lastScore ?? 0);
+  const scoreAria = hasAnyScore
+    ? `Candidate Score: ${formatScore(displayScore)} points${
+        typeof lastScore === 'number' ? `, Last Run ${formatScore(lastScore)} points` : ''
+      }`
+    : 'Candidate Score: Not yet set';
 
   container.innerHTML = `
     <div
@@ -76,21 +102,40 @@ export function renderTitleOverlay(
           Start
         </button>
 
-        <div
-          data-testid="all-time-best"
-          aria-label="${escapeHtml(bestLabel)}"
-          class="mt-5 inline-flex items-center gap-3 px-4 py-2 rounded-md border border-[#5D523E]"
-          style="background-color: rgba(13, 21, 28, 0.86); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42)"
-        >
-          <span class="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#B6A78A]">All-Time Best</span>
-          <span class="h-3.5 w-px bg-[#33434E]" aria-hidden="true"></span>
-          <span
-            class="font-mono-tabular text-sm font-semibold tracking-wide"
-            style="color: ${allTimeBest !== null ? '#F3D28A' : '#8FA2AE'}"
-          >${allTimeBest !== null ? formatRecordTime(allTimeBest) : '--:--.--'}</span>
-          <span class="text-[11px] font-mono-tabular text-[#8FA2AE]">
-            ${allTimeBest !== null ? `${totalStages}/${totalStages} Stages` : `${clearedCount}/${totalStages} Cleared`}
-          </span>
+        <div class="mt-5 flex flex-wrap items-center justify-center gap-3">
+          <div
+            data-testid="candidate-score"
+            aria-label="${escapeHtml(scoreAria)}"
+            class="inline-flex items-center gap-3 px-4 py-2 rounded-md border border-[#5D523E]"
+            style="background-color: rgba(13, 21, 28, 0.86); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42)"
+          >
+            <span class="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#B6A78A]">Score</span>
+            <span class="h-3.5 w-px bg-[#33434E]" aria-hidden="true"></span>
+            <span
+              class="font-mono-tabular text-sm font-semibold tracking-wide"
+              style="color: ${hasAnyScore ? '#84EEFA' : '#8FA2AE'}"
+            >${hasAnyScore ? `${formatScore(displayScore)} pts` : '0 pts'}</span>
+            <span class="text-[11px] font-mono-tabular text-[#8FA2AE]">
+              ${typeof lastScore === 'number' ? `Last ${formatScore(lastScore)}` : 'No runs yet'}
+            </span>
+          </div>
+
+          <div
+            data-testid="all-time-best"
+            aria-label="${escapeHtml(bestLabel)}"
+            class="inline-flex items-center gap-3 px-4 py-2 rounded-md border border-[#5D523E]"
+            style="background-color: rgba(13, 21, 28, 0.86); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42)"
+          >
+            <span class="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#B6A78A]">All-Time Best</span>
+            <span class="h-3.5 w-px bg-[#33434E]" aria-hidden="true"></span>
+            <span
+              class="font-mono-tabular text-sm font-semibold tracking-wide"
+              style="color: ${allTimeBest !== null ? '#F3D28A' : '#8FA2AE'}"
+            >${allTimeBest !== null ? formatRecordTime(allTimeBest) : '--:--.--'}</span>
+            <span class="text-[11px] font-mono-tabular text-[#8FA2AE]">
+              ${allTimeBest !== null ? `${totalStages}/${totalStages} Stages` : `${clearedCount}/${totalStages} Cleared`}
+            </span>
+          </div>
         </div>
       </div>
     </div>

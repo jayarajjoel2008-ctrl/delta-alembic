@@ -12,6 +12,7 @@ import {
   mergeProgressStates,
   pushBackendProfile,
   pushBackendProgress,
+  recordBackendAttemptScore,
   recordBackendStageCleared,
 } from './game/api.js';
 import { SoundEngine } from './game/audio.js';
@@ -35,9 +36,11 @@ import {
   getSafeStorage,
   isStageUnlocked,
   loadProgress,
+  recordAttemptScore,
   recordStageCleared,
   saveProgress,
 } from './game/progression.js';
+import { calculateRunScore, getTotalScore } from './game/scoring.js';
 import {
   computeViewportTransform,
   renderScene,
@@ -170,6 +173,8 @@ export function initApp() {
       renderTitleOverlay(overlayLayer, {
         candidateProfile,
         allTimeBest,
+        totalScore: getTotalScore(progress),
+        lastScore: progress.lastScore ?? null,
         clearedCount: progress.clearedStages.length,
         totalStages: LEVELS.length,
         onStart: handleOpenStageSelect,
@@ -385,7 +390,11 @@ export function initApp() {
         merged.clearedStages.length > remoteProgress.clearedStages.length ||
         Object.keys(merged.bestTimes).some(
           (k) => merged.bestTimes[Number(k)] !== remoteProgress.bestTimes[Number(k)]
-        )
+        ) ||
+        Object.keys(merged.bestScores ?? {}).some(
+          (k) => merged.bestScores[Number(k)] !== remoteProgress.bestScores?.[Number(k)]
+        ) ||
+        (merged.lastScore !== null && merged.lastScore !== remoteProgress.lastScore)
       ) {
         void pushBackendProgress(merged);
       }
@@ -798,21 +807,34 @@ export function initApp() {
         sound.silenceLoops();
         clearHeldInputs();
         if (sim.outcome === 'victory') {
+          const prevBest = progress.bestTimes[sim.level.index];
+          const nextBest =
+            typeof prevBest === 'number' && Number.isFinite(prevBest)
+              ? Math.min(prevBest, sim.elapsed)
+              : sim.elapsed;
+          const baseSummary = buildRunSummary(sim, nextBest);
+          const runScore = calculateRunScore(baseSummary);
           const nextProgress = recordStageCleared(
             progress,
             sim.level.index,
             sim.elapsed,
-            LEVELS.length
+            LEVELS.length,
+            runScore
           );
           progress = nextProgress;
           saveProgress(getSafeStorage(), nextProgress);
-          void recordBackendStageCleared(sim.level.index, sim.elapsed);
-          const nextBest = nextProgress.bestTimes[sim.level.index] ?? sim.elapsed;
-          summary = buildRunSummary(sim, nextBest);
+          void recordBackendStageCleared(sim.level.index, sim.elapsed, runScore);
+          summary = { ...baseSummary, score: runScore };
           syncBodyState('victory');
         } else {
           const prevBest = progress.bestTimes[sim.level.index] ?? null;
-          summary = buildRunSummary(sim, prevBest);
+          const baseSummary = buildRunSummary(sim, prevBest);
+          const runScore = calculateRunScore(baseSummary);
+          const nextProgress = recordAttemptScore(progress, runScore);
+          progress = nextProgress;
+          saveProgress(getSafeStorage(), nextProgress);
+          void recordBackendAttemptScore(runScore);
+          summary = { ...baseSummary, score: runScore };
           syncBodyState('defeat');
         }
       }

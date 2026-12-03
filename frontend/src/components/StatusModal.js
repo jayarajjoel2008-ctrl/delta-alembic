@@ -1,4 +1,5 @@
 import { LEVELS } from '../game/levels.js';
+import { calculateRunScore, formatScore, getScoreGrade } from '../game/scoring.js';
 import { formatTime } from './GameHud.js';
 import { escapeHtml } from './dom.js';
 
@@ -37,27 +38,41 @@ export function renderStatusModal(
         ? 'Flask temperature reached 100%. Match the open phase, dodge steam vents, or vent heat with Q.'
         : 'Floodgate locks or silt tides breached all flask seals. Watch the rattle telegraph before surging.';
 
+  const runScore =
+    !isPaused && summary
+      ? typeof summary.score === 'number'
+        ? summary.score
+        : calculateRunScore(summary)
+      : 0;
+  const grade = !isPaused && summary ? getScoreGrade(runScore, summary.outcome) : '';
+
   const statsHtml =
     !isPaused && summary
-      ? `<div class="mt-6 grid grid-cols-3 gap-2.5 border-y border-[#2A3B47] py-4">
+      ? `<div class="mt-6 grid grid-cols-4 gap-2 border-y border-[#2A3B47] py-4">
           <div class="flex flex-col items-center">
             <span class="text-[10px] font-semibold uppercase tracking-wider text-[#A99A7E]">Elixirs</span>
-            <span class="mt-1 font-mono-tabular text-xl font-semibold text-[#F4EBD9]">
+            <span class="mt-1 font-mono-tabular text-lg font-semibold text-[#F4EBD9]">
               ${summary.isolatedCount}/${summary.totalAlembics}
             </span>
           </div>
-          <div class="flex flex-col items-center border-x border-[#2A3B47]">
+          <div class="flex flex-col items-center border-l border-[#2A3B47]">
             <span class="text-[10px] font-semibold uppercase tracking-wider text-[#A99A7E]">
-              ${isVictory ? 'Clear Time' : 'Time'}
+              ${isVictory ? 'Time' : 'Time'}
             </span>
-            <span class="mt-1 font-mono-tabular text-xl font-semibold text-[#F4EBD9]">
+            <span class="mt-1 font-mono-tabular text-lg font-semibold text-[#F4EBD9]">
               ${formatTime(summary.elapsed)}
             </span>
           </div>
-          <div class="flex flex-col items-center">
+          <div class="flex flex-col items-center border-l border-[#2A3B47]">
             <span class="text-[10px] font-semibold uppercase tracking-wider text-[#A99A7E]">Peak Heat</span>
-            <span class="mt-1 font-mono-tabular text-xl font-semibold text-[#F4EBD9]">
+            <span class="mt-1 font-mono-tabular text-lg font-semibold text-[#F4EBD9]">
               ${Math.round(summary.peakHeat)}%
+            </span>
+          </div>
+          <div class="flex flex-col items-center border-l border-[#2A3B47]" data-testid="run-score">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-[#A99A7E]">Score (${grade})</span>
+            <span class="mt-1 font-mono-tabular text-lg font-semibold text-[#84EEFA]">
+              ${formatScore(runScore)}
             </span>
           </div>
         </div>`

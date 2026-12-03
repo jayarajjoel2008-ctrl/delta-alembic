@@ -23,6 +23,13 @@ import { createCursorState, resolveCursorPhase, stepCursorState } from "./cursor
 import { createPhaseRingSpring, stepPhaseRingSpring } from "./hudSpring.js";
 import { getPurificationPalette, ParticlePool } from "./particles.js";
 import {
+  ANIME_AVATARS,
+  renderAnimePresetSvg,
+  renderAvatarHtml,
+  sanitizeAvatar
+} from "./avatars.js";
+import { calculateRunScore, formatScore, getScoreGrade, getTotalScore } from "./scoring.js";
+import {
   loadCandidateProfile,
   saveCandidateProfile,
   updateCandidateProfile,
@@ -35,6 +42,7 @@ import {
   getHighestUnlockedStage,
   isStageUnlocked,
   loadProgress,
+  recordAttemptScore,
   recordStageCleared,
   saveProgress
 } from "./progression.js";
@@ -913,4 +921,145 @@ test("phase-barrier radial vignette flash matches phase color, stays subtle, and
   pool30.clear();
   assert.equal(pool30.barrierVignette.active, false);
   assert.equal(pool30.barrierVignette.elapsed, 0);
+});
+
+test("10 default anime avatars, custom avatar sanitization, and per-candidate avatar persistence", () => {
+  assert.equal(ANIME_AVATARS.length, 10, "Must provide exactly 10 default anime-style avatars");
+  const ids = new Set(ANIME_AVATARS.map((a) => a.id));
+  assert.equal(ids.size, 10, "All 10 anime avatar IDs must be unique");
+
+  for (const av of ANIME_AVATARS) {
+    const svg = renderAnimePresetSvg(av.id, 48);
+    assert.ok(svg.includes("<svg") && svg.includes("</svg>"), `Avatar ${av.id} must render SVG`);
+  }
+
+  // Selecting an anime preset saves and loads per candidate
+  const chosenAvatar = { kind: "preset", id: ANIME_AVATARS[4].id };
+  const created = validateCandidateProfile({
+    fullName: "Hana Takahashi",
+    nickname: "HanaChan",
+    affinityPhase: "cyan",
+    experience: "Journeyman",
+    bio: "Anime alchemist",
+    avatar: chosenAvatar
+  });
+  assert.equal(created.valid, true);
+  assert.deepEqual(created.profile.avatar, chosenAvatar);
+
+  // Customizing with an image data URL validates cleanly and renders <img>
+  const customAvatar = {
+    kind: "custom",
+    dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    presetFallbackId: ANIME_AVATARS[2].id
+  };
+  const updated = updateCandidateProfile(created.profile, {
+    fullName: "Hana Takahashi",
+    nickname: "HanaChan",
+    affinityPhase: "red",
+    experience: "Master",
+    bio: "Custom portrait",
+    avatar: customAvatar
+  });
+  assert.equal(updated.valid, true);
+  assert.deepEqual(updated.profile.avatar, customAvatar);
+  assert.ok(renderAvatarHtml(customAvatar, { alt: "Hana" }).includes("<img"));
+
+  // Invalid avatar URL falls back safely to default preset
+  const sanitizedBad = sanitizeAvatar({ kind: "custom", dataUrl: "javascript:alert(1)" });
+  assert.equal(sanitizedBad.kind, "preset");
+  assert.equal(sanitizedBad.id, ANIME_AVATARS[0].id);
+
+  // Storage round-trip preserves avatar
+  const store = new Map();
+  const mockStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => { store.set(k, v); }
+  };
+  saveCandidateProfile(mockStorage, updated.profile);
+  const loaded = loadCandidateProfile(mockStorage);
+  assert.deepEqual(loaded.avatar, customAvatar);
+});
+
+test("automatic gameplay score calculation updates total & lastScore dynamically across victories and attempts", () => {
+  const fastClean = calculateRunScore({
+    levelIndex: 0,
+    difficulty: "Starter",
+    outcome: "victory",
+    elapsed: 14,
+    isolatedCount: 3,
+    totalAlembics: 3,
+    integrity: 3,
+    peakHeat: 25
+  });
+  const slowHot = calculateRunScore({
+    levelIndex: 0,
+    difficulty: "Starter",
+    outcome: "victory",
+    elapsed: 48,
+    isolatedCount: 3,
+    totalAlembics: 3,
+    integrity: 1,
+    peakHeat: 92
+  });
+  const defeatPartial = calculateRunScore({
+    levelIndex: 0,
+    difficulty: "Starter",
+    outcome: "defeat",
+    elapsed: 18,
+    isolatedCount: 2,
+    totalAlembics: 3,
+    integrity: 0,
+    peakHeat: 100
+  });
+
+  assert.ok(fastClean > slowHot, "faster/cooler/full-integrity clear must yield higher score");
+  assert.ok(slowHot > defeatPartial && defeatPartial > 0, "victory must outscore partial defeat attempt");
+  assert.equal(getScoreGrade(fastClean, "victory"), "S");
+  assert.equal(getScoreGrade(defeatPartial, "defeat"), "D");
+  assert.equal(formatScore(fastClean), fastClean.toLocaleString("en-US"));
+
+  let progress = createEmptyProgress();
+  assert.equal(getTotalScore(progress), 0);
+  assert.equal(progress.lastScore, null);
+
+  // Defeat attempt updates lastScore dynamically without inflating cleared stage bests
+  progress = recordAttemptScore(progress, defeatPartial);
+  assert.equal(progress.lastScore, defeatPartial);
+  assert.equal(getTotalScore(progress), 0);
+
+  // Clearing Stage 1 updates bestScores[0], lastScore, and totalScore
+  progress = recordStageCleared(progress, 0, 48, LEVELS.length, slowHot);
+  assert.equal(progress.bestScores[0], slowHot);
+  assert.equal(progress.lastScore, slowHot);
+  assert.equal(getTotalScore(progress), slowHot);
+
+  // Beating Stage 1 with better performance raises bestScores[0] and totalScore
+  progress = recordStageCleared(progress, 0, 14, LEVELS.length, fastClean);
+  assert.equal(progress.bestScores[0], fastClean);
+  assert.equal(progress.lastScore, fastClean);
+  assert.equal(getTotalScore(progress), fastClean);
+
+  // Clearing Stage 2 accumulates into totalScore and persists through storage
+  const stage2Score = calculateRunScore({
+    levelIndex: 1,
+    difficulty: "Standard",
+    outcome: "victory",
+    elapsed: 22,
+    isolatedCount: 3,
+    totalAlembics: 3,
+    integrity: 3,
+    peakHeat: 40
+  });
+  progress = recordStageCleared(progress, 1, 22, LEVELS.length, stage2Score);
+  assert.equal(getTotalScore(progress), fastClean + stage2Score);
+
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => { mem.set(k, v); }
+  };
+  saveProgress(mockStorage, progress);
+  const restored = loadProgress(mockStorage, LEVELS.length);
+  assert.equal(getTotalScore(restored), fastClean + stage2Score);
+  assert.equal(restored.lastScore, stage2Score);
 });

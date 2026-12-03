@@ -6,7 +6,7 @@ export function createBackendApp(options) {
   const { store, frontendDistDir } = options;
   const app = express();
 
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -57,7 +57,19 @@ export function createBackendApp(options) {
   app.post('/api/progress/clear', (req, res) => {
     const stageIdx = Number(req.body?.stageIdx);
     const clearTime = Number(req.body?.clearTime);
-    const result = store.recordStageCleared(stageIdx, clearTime);
+    const rawScore = req.body?.score;
+    const score = rawScore === undefined || rawScore === null ? null : Number(rawScore);
+    const result = store.recordStageCleared(stageIdx, clearTime, score);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({ progress: result.progress });
+  });
+
+  app.post('/api/progress/attempt', (req, res) => {
+    const score = Number(req.body?.score);
+    const result = store.recordAttemptScore(score);
     if (!result.ok) {
       res.status(400).json({ error: result.error });
       return;

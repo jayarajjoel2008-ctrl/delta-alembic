@@ -1,3 +1,4 @@
+import { renderAvatarHtml } from '../game/avatars.js';
 import { PHASE_PALETTE } from '../game/types.js';
 import { escapeHtml } from './dom.js';
 
@@ -12,8 +13,14 @@ export function renderCandidateLandingOverlay(
           <button
             type="button"
             data-continue-candidate="true"
-            class="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold tracking-wider uppercase text-[#E5DEC9] bg-[#13202A]/90 hover:bg-[#1B2D3A] border border-[#495B68] hover:border-[#C9A463] rounded-md transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#84EEFA]"
+            class="flex-1 inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold tracking-wider uppercase text-[#E5DEC9] bg-[#13202A]/90 hover:bg-[#1B2D3A] border border-[#495B68] hover:border-[#C9A463] rounded-md transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#84EEFA]"
           >
+            <span
+              class="w-6 h-6 rounded-full overflow-hidden border shrink-0 bg-[#0D1720]"
+              style="border-color: ${affinityPal.bright}"
+            >
+              ${renderAvatarHtml(existingProfile.avatar, { size: 24, alt: `${existingProfile.nickname} avatar` })}
+            </span>
             <span class="truncate">Continue as ${escapeHtml(existingProfile.nickname)}</span>
             <span
               aria-hidden="true"

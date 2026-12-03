@@ -5,10 +5,48 @@ export const TOTAL_STAGES = 10;
 
 const VALID_PHASES = ['cyan', 'amber', 'red'];
 const VALID_EXPERIENCES = ['Apprentice', 'Journeyman', 'Master'];
+const VALID_AVATAR_IDS = [
+  'aqua-mina',
+  'amber-ren',
+  'crimson-akane',
+  'kitsune-yori',
+  'neko-momo',
+  'knight-sora',
+  'sage-haru',
+  'star-yuna',
+  'tinker-kai',
+  'sovereign-rei',
+];
+const MAX_CUSTOM_AVATAR_DATA_URL_LENGTH = 180000;
 const NICKNAME_PATTERN = /^[A-Za-z0-9 _-]+$/;
 
+export function sanitizeAvatar(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { kind: 'preset', id: VALID_AVATAR_IDS[0] };
+  }
+  if (
+    raw.kind === 'custom' &&
+    typeof raw.dataUrl === 'string' &&
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(raw.dataUrl) &&
+    raw.dataUrl.length <= MAX_CUSTOM_AVATAR_DATA_URL_LENGTH
+  ) {
+    const presetFallbackId =
+      typeof raw.presetFallbackId === 'string' && VALID_AVATAR_IDS.includes(raw.presetFallbackId)
+        ? raw.presetFallbackId
+        : VALID_AVATAR_IDS[0];
+    return {
+      kind: 'custom',
+      dataUrl: raw.dataUrl,
+      presetFallbackId,
+    };
+  }
+  const id =
+    typeof raw.id === 'string' && VALID_AVATAR_IDS.includes(raw.id) ? raw.id : VALID_AVATAR_IDS[0];
+  return { kind: 'preset', id };
+}
+
 export function createEmptyProgress() {
-  return { clearedStages: [], bestTimes: {} };
+  return { clearedStages: [], bestTimes: {}, bestScores: {}, lastScore: null };
 }
 
 export function validateProfileDraft(draft, existingCreatedAt) {
@@ -54,6 +92,7 @@ export function validateProfileDraft(draft, existingCreatedAt) {
     typeof existingCreatedAt === 'number' && Number.isFinite(existingCreatedAt)
       ? existingCreatedAt
       : Date.now();
+  const avatar = sanitizeAvatar(draft.avatar);
 
   return {
     valid: true,
@@ -64,6 +103,7 @@ export function validateProfileDraft(draft, existingCreatedAt) {
       affinityPhase,
       experience,
       bio,
+      avatar,
       createdAt,
     },
   };
@@ -101,9 +141,33 @@ export function sanitizeProgress(raw, totalStages = TOTAL_STAGES) {
     }
   }
 
+  const bestScores = {};
+  if (obj.bestScores && typeof obj.bestScores === 'object') {
+    for (const [k, v] of Object.entries(obj.bestScores)) {
+      const idx = Number(k);
+      if (
+        Number.isInteger(idx) &&
+        idx >= 0 &&
+        idx < totalStages &&
+        typeof v === 'number' &&
+        Number.isFinite(v) &&
+        v >= 0
+      ) {
+        bestScores[idx] = Math.round(v);
+      }
+    }
+  }
+
+  const lastScore =
+    typeof obj.lastScore === 'number' && Number.isFinite(obj.lastScore) && obj.lastScore >= 0
+      ? Math.round(obj.lastScore)
+      : null;
+
   return {
     clearedStages: Array.from(clearedSet).sort((a, b) => a - b),
     bestTimes,
+    bestScores,
+    lastScore,
   };
 }
 
@@ -116,9 +180,22 @@ export function mergeProgress(a, b) {
     bestTimes[idx] =
       typeof prev === 'number' && Number.isFinite(prev) ? Math.min(prev, v) : v;
   }
+  const bestScores = { ...(a.bestScores ?? {}) };
+  for (const [k, v] of Object.entries(b.bestScores ?? {})) {
+    const idx = Number(k);
+    const prev = bestScores[idx];
+    bestScores[idx] =
+      typeof prev === 'number' && Number.isFinite(prev) ? Math.max(prev, v) : v;
+  }
+  const lastScore =
+    typeof b.lastScore === 'number' && Number.isFinite(b.lastScore)
+      ? b.lastScore
+      : (a.lastScore ?? null);
   return {
     clearedStages: Array.from(clearedSet).sort((aIdx, bIdx) => aIdx - bIdx),
     bestTimes,
+    bestScores,
+    lastScore,
   };
 }
 
@@ -181,7 +258,11 @@ export class StateStore {
 
   saveProfile(draft) {
     const existingCreatedAt = this.state.profile?.createdAt;
-    const result = validateProfileDraft(draft, existingCreatedAt);
+    const mergedDraft =
+      draft && typeof draft === 'object' && !('avatar' in draft) && this.state.profile?.avatar
+        ? { avatar: this.state.profile.avatar, ...draft }
+        : draft;
+    const result = validateProfileDraft(mergedDraft, existingCreatedAt);
     if (!result.valid || !result.profile) {
       return result;
     }
@@ -208,7 +289,7 @@ export class StateStore {
     return merged;
   }
 
-  recordStageCleared(stageIdx, clearTime) {
+  recordStageCleared(stageIdx, clearTime, runScore = null) {
     if (
       !Number.isInteger(stageIdx) ||
       stageIdx < 0 ||
@@ -234,14 +315,41 @@ export class StateStore {
         ? Math.min(prevBest, clearTime)
         : clearTime;
 
+    const bestScores = { ...(this.state.progress.bestScores ?? {}) };
+    const hasScore = typeof runScore === 'number' && Number.isFinite(runScore) && runScore >= 0;
+    if (hasScore) {
+      const rounded = Math.round(runScore);
+      const prevScore = bestScores[stageIdx];
+      bestScores[stageIdx] =
+        typeof prevScore === 'number' && Number.isFinite(prevScore)
+          ? Math.max(prevScore, rounded)
+          : rounded;
+    }
+
     const progress = {
       clearedStages,
       bestTimes: {
         ...this.state.progress.bestTimes,
         [stageIdx]: nextBest,
       },
+      bestScores,
+      lastScore: hasScore ? Math.round(runScore) : (this.state.progress.lastScore ?? null),
     };
 
+    this.state = { ...this.state, progress };
+    this.persistToDisk();
+    return { ok: true, progress };
+  }
+
+  recordAttemptScore(runScore) {
+    if (typeof runScore !== 'number' || !Number.isFinite(runScore) || runScore < 0) {
+      return { ok: false, error: 'Invalid score.' };
+    }
+    const progress = {
+      ...this.state.progress,
+      bestScores: { ...(this.state.progress.bestScores ?? {}) },
+      lastScore: Math.round(runScore),
+    };
     this.state = { ...this.state, progress };
     this.persistToDisk();
     return { ok: true, progress };

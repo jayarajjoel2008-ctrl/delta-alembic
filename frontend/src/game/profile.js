@@ -1,3 +1,5 @@
+import { sanitizeAvatar } from "./avatars.js";
+
 const CANDIDATE_PROFILE_STORAGE_KEY = "delta-alembic-candidate-v1";
 const VALID_PHASES = ["cyan", "amber", "red"];
 const VALID_EXPERIENCES = ["Apprentice", "Journeyman", "Master"];
@@ -28,6 +30,7 @@ function validateCandidateProfile(draft, now = Date.now()) {
   }
   const affinityPhase = VALID_PHASES.includes(draft.affinityPhase) ? draft.affinityPhase : "cyan";
   const experience = VALID_EXPERIENCES.includes(draft.experience) ? draft.experience : "Apprentice";
+  const avatar = sanitizeAvatar(draft.avatar);
   return {
     valid: true,
     errors: {},
@@ -37,12 +40,13 @@ function validateCandidateProfile(draft, now = Date.now()) {
       affinityPhase,
       experience,
       bio,
+      avatar,
       createdAt: now
     }
   };
 }
 function updateCandidateProfile(existing, draft) {
-  return validateCandidateProfile(draft, existing.createdAt);
+  return validateCandidateProfile({ avatar: existing.avatar, ...draft }, existing.createdAt);
 }
 function loadCandidateProfile(storage) {
   if (!storage) return null;
@@ -57,7 +61,8 @@ function loadCandidateProfile(storage) {
         nickname: typeof parsed.nickname === "string" ? parsed.nickname : "",
         affinityPhase: parsed.affinityPhase ?? "cyan",
         experience: parsed.experience ?? "Apprentice",
-        bio: typeof parsed.bio === "string" ? parsed.bio : ""
+        bio: typeof parsed.bio === "string" ? parsed.bio : "",
+        avatar: parsed.avatar
       },
       typeof parsed.createdAt === "number" && Number.isFinite(parsed.createdAt) ? parsed.createdAt : Date.now()
     );

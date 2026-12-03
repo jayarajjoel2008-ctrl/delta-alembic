@@ -26,7 +26,8 @@ async function pushBackendProfile(profile) {
       nickname: profile.nickname,
       affinityPhase: profile.affinityPhase,
       experience: profile.experience,
-      bio: profile.bio
+      bio: profile.bio,
+      avatar: profile.avatar
     })
   });
   return data?.profile ?? null;
@@ -42,10 +43,17 @@ async function pushBackendProgress(progress) {
   });
   return data?.progress ?? null;
 }
-async function recordBackendStageCleared(stageIdx, clearTime) {
+async function recordBackendStageCleared(stageIdx, clearTime, score) {
   const data = await fetchJson("/api/progress/clear", {
     method: "POST",
-    body: JSON.stringify({ stageIdx, clearTime })
+    body: JSON.stringify({ stageIdx, clearTime, score })
+  });
+  return data?.progress ?? null;
+}
+async function recordBackendAttemptScore(score) {
+  const data = await fetchJson("/api/progress/attempt", {
+    method: "POST",
+    body: JSON.stringify({ score })
   });
   return data?.progress ?? null;
 }
@@ -57,9 +65,25 @@ function mergeProgressStates(a, b) {
     const prev = bestTimes[idx];
     bestTimes[idx] = typeof prev === "number" && Number.isFinite(prev) ? Math.min(prev, v) : v;
   }
+  const bestScores = { ...(a.bestScores ?? {}) };
+  for (const [k, v] of Object.entries(b.bestScores ?? {})) {
+    const idx = Number(k);
+    const prev = bestScores[idx];
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
+      bestScores[idx] = typeof prev === "number" && Number.isFinite(prev) ? Math.max(prev, Math.round(v)) : Math.round(v);
+    }
+  }
+  const lastScore =
+    typeof a.lastScore === "number" && Number.isFinite(a.lastScore)
+      ? a.lastScore
+      : typeof b.lastScore === "number" && Number.isFinite(b.lastScore)
+        ? b.lastScore
+        : null;
   return {
     clearedStages: Array.from(clearedSet).sort((x, y) => x - y),
-    bestTimes
+    bestTimes,
+    bestScores,
+    lastScore
   };
 }
 export {
@@ -68,5 +92,6 @@ export {
   mergeProgressStates,
   pushBackendProfile,
   pushBackendProgress,
+  recordBackendAttemptScore,
   recordBackendStageCleared
 };

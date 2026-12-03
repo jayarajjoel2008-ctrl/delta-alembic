@@ -1,6 +1,14 @@
+import {
+  ANIME_AVATARS,
+  DEFAULT_AVATAR_ID,
+  renderAnimePresetSvg,
+  renderAvatarHtml,
+  resizeImageToAvatarDataUrl,
+  sanitizeAvatar,
+} from '../game/avatars.js';
 import { updateCandidateProfile, validateCandidateProfile } from '../game/profile.js';
 import { PHASE_PALETTE } from '../game/types.js';
-import { escapeHtml, renderPhaseGlyphSvg } from './dom.js';
+import { escapeHtml } from './dom.js';
 
 const PHASE_OPTIONS = [
   { phase: 'cyan', title: 'Cyan', role: 'Precision Condenser' },
@@ -15,16 +23,46 @@ export function renderProfileSetupOverlay(
   { mode, initialProfile, onComplete, onBack }
 ) {
   const isEdit = mode === 'edit' && Boolean(initialProfile);
+  const initialAvatar =
+    isEdit && initialProfile?.avatar
+      ? sanitizeAvatar(initialProfile.avatar)
+      : { kind: 'preset', id: DEFAULT_AVATAR_ID };
+
   const state = {
     fullName: isEdit && initialProfile ? initialProfile.fullName : '',
     nickname: isEdit && initialProfile ? initialProfile.nickname : '',
     affinityPhase: isEdit && initialProfile ? initialProfile.affinityPhase : 'cyan',
     experience: isEdit && initialProfile ? initialProfile.experience : 'Apprentice',
     bio: isEdit && initialProfile ? initialProfile.bio : '',
+    avatar: initialAvatar,
     errors: {},
+    avatarError: '',
   };
 
   const selectedPal = PHASE_PALETTE[state.affinityPhase];
+
+  const avatarButtonsHtml = ANIME_AVATARS.map((av) => {
+    const selected = state.avatar.kind === 'preset' && state.avatar.id === av.id;
+    return `
+      <button
+        type="button"
+        data-avatar-preset="${av.id}"
+        aria-pressed="${selected}"
+        aria-label="${escapeHtml(`${av.name} — ${av.title}`)}"
+        title="${escapeHtml(`${av.name} · ${av.title}`)}"
+        class="group relative flex flex-col items-center p-1 rounded-full border-2 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-[#84EEFA] ${
+          selected
+            ? 'bg-[#172836] scale-105 shadow-[0_0_12px_rgba(132,238,250,0.28)]'
+            : 'border-[#2B3D4B] bg-[#0D1720] hover:border-[#6A8396] hover:scale-105'
+        }"
+        style="${selected ? `border-color: ${selectedPal.bright}` : ''}"
+      >
+        <span class="w-9 h-9 rounded-full overflow-hidden block">
+          ${renderAnimePresetSvg(av.id, 36)}
+        </span>
+      </button>
+    `;
+  }).join('');
 
   const phaseButtonsHtml = PHASE_OPTIONS.map((opt) => {
     const pal = PHASE_PALETTE[opt.phase];
@@ -42,7 +80,15 @@ export function renderProfileSetupOverlay(
         style="${selected ? `border-color: ${pal.bright}` : ''}"
       >
         <div class="flex items-center gap-2">
-          ${renderPhaseGlyphSvg(opt.phase, 16, pal)}
+          <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true" class="shrink-0">
+            ${
+              opt.phase === 'red'
+                ? `<polygon points="9,2.5 16,15 2,15" fill="${pal.fill}" stroke="${pal.bright}" stroke-width="1.5" />`
+                : opt.phase === 'amber'
+                  ? `<polygon points="9,2 16,9 9,16 2,9" fill="${pal.fill}" stroke="${pal.bright}" stroke-width="1.5" />`
+                  : `<circle cx="9" cy="9" r="6" fill="${pal.fill}" stroke="${pal.bright}" stroke-width="1.5" />`
+            }
+          </svg>
           <span
             data-phase-title="${opt.phase}"
             class="text-xs font-bold uppercase tracking-wider"
@@ -61,11 +107,11 @@ export function renderProfileSetupOverlay(
 
   container.innerHTML = `
     <div
-      class="fixed inset-0 z-20 flex flex-col items-center justify-center px-4 sm:px-6 py-5 overflow-y-auto animate-stage-map-enter"
+      class="fixed inset-0 z-20 flex flex-col items-center justify-center px-4 sm:px-6 py-4 overflow-y-auto animate-stage-map-enter"
       style="background: radial-gradient(ellipse 85% 75% at 50% 45%, rgba(16, 29, 39, 0.92) 0%, rgba(10, 17, 23, 0.96) 70%, rgba(7, 12, 17, 0.99) 100%)"
     >
-      <div class="w-full max-w-xl animate-modal-enter">
-        <div class="flex items-center justify-between mb-4">
+      <div class="w-full max-w-xl animate-modal-enter my-auto">
+        <div class="flex items-center justify-between mb-3">
           <button
             type="button"
             data-profile-back="true"
@@ -86,20 +132,59 @@ export function renderProfileSetupOverlay(
           id="profile-setup-form"
           novalidate
           aria-label="${isEdit ? 'Edit Candidate Profile' : 'Candidate Profile Setup'}"
-          class="rounded-lg border border-[#3E515F] bg-[#101C26]/95 px-6 sm:px-7 py-6 shadow-[0_20px_50px_rgba(0,0,0,0.58)]"
+          class="rounded-lg border border-[#3E515F] bg-[#101C26]/95 px-5 sm:px-7 py-5 shadow-[0_20px_50px_rgba(0,0,0,0.58)]"
         >
-          <div class="border-b border-[#253643] pb-4 mb-5">
-            <h1 class="font-display text-2xl sm:text-[28px] font-bold tracking-wide text-[#F4EBD9] leading-tight">
+          <div class="border-b border-[#253643] pb-3.5 mb-4">
+            <h1 class="font-display text-2xl sm:text-[26px] font-bold tracking-wide text-[#F4EBD9] leading-tight">
               ${isEdit ? 'Edit Candidate Profile' : 'Candidate Profile Setup'}
             </h1>
             <p class="text-xs sm:text-sm text-[#9FB0BC] mt-1">
               ${
                 isEdit
-                  ? 'Update your alchemist details, nickname, or phase affinity at any time.'
-                  : 'Enter your alchemist details and choose a nickname before entering the Start Page.'
+                  ? 'Update your alchemist details, anime avatar, or phase affinity at any time.'
+                  : 'Choose an anime sticker or upload a portrait, enter your details, and enter the Start Page.'
               }
             </p>
           </div>
+
+          <fieldset class="mb-4">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <legend class="text-xs font-semibold uppercase tracking-wider text-[#C7B796]">
+                Candidate Portrait (10 Anime Stickers or Custom Photo)
+              </legend>
+              <div class="flex items-center gap-1.5">
+                <input
+                  id="candidate-avatar-upload"
+                  type="file"
+                  accept="image/*"
+                  class="sr-only"
+                />
+                <label
+                  for="candidate-avatar-upload"
+                  data-avatar-upload-btn="true"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#495B68] bg-[#14222E] hover:bg-[#1D303F] hover:border-[#C9A463] text-[11px] font-semibold uppercase tracking-wider text-[#E5DEC9] cursor-pointer transition-colors"
+                >
+                  Upload Photo
+                </label>
+                <button
+                  type="button"
+                  id="avatar-reset-btn"
+                  class="px-2 py-1 rounded border border-[#3B4E5C] bg-[#101A23] hover:bg-[#1A2936] text-[11px] font-semibold uppercase tracking-wider text-[#9EB0BC] cursor-pointer transition-colors ${
+                    state.avatar.kind === 'custom' ? '' : 'hidden'
+                  }"
+                >
+                  Use Sticker
+                </button>
+              </div>
+            </div>
+            <div
+              data-testid="avatar-picker"
+              class="grid grid-cols-5 sm:grid-cols-10 gap-1.5 place-items-center p-2.5 rounded-md border border-[#253643] bg-[#0B141C]"
+            >
+              ${avatarButtonsHtml}
+            </div>
+            <p id="avatar-upload-error" role="alert" class="text-xs text-[#FF968B] mt-1 hidden"></p>
+          </fieldset>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div class="flex flex-col gap-1.5">
@@ -115,7 +200,7 @@ export function renderProfileSetupOverlay(
                 value="${escapeHtml(state.fullName)}"
                 placeholder="e.g. Elena Vance"
                 aria-invalid="false"
-                class="w-full px-3.5 py-2.5 rounded-md border bg-[#0B141C] text-sm text-[#F4EBD9] placeholder-[#5F7382] transition-colors focus:outline-none focus:ring-2 focus:ring-[#84EEFA]/70 border-[#334756] focus:border-[#C9A463]"
+                class="w-full px-3.5 py-2 rounded-md border bg-[#0B141C] text-sm text-[#F4EBD9] placeholder-[#5F7382] transition-colors focus:outline-none focus:ring-2 focus:ring-[#84EEFA]/70 border-[#334756] focus:border-[#C9A463]"
               />
               <p id="full-name-error" role="alert" class="text-xs text-[#FF968B] hidden"></p>
             </div>
@@ -138,13 +223,13 @@ export function renderProfileSetupOverlay(
                 value="${escapeHtml(state.nickname)}"
                 placeholder="e.g. VaporWeaver"
                 aria-invalid="false"
-                class="w-full px-3.5 py-2.5 rounded-md border bg-[#0B141C] text-sm text-[#F4EBD9] placeholder-[#5F7382] transition-colors focus:outline-none focus:ring-2 focus:ring-[#84EEFA]/70 border-[#334756] focus:border-[#C9A463]"
+                class="w-full px-3.5 py-2 rounded-md border bg-[#0B141C] text-sm text-[#F4EBD9] placeholder-[#5F7382] transition-colors focus:outline-none focus:ring-2 focus:ring-[#84EEFA]/70 border-[#334756] focus:border-[#C9A463]"
               />
               <p id="nickname-error" role="alert" class="text-xs text-[#FF968B] hidden"></p>
             </div>
           </div>
 
-          <fieldset class="mt-5">
+          <fieldset class="mt-4">
             <legend class="text-xs font-semibold uppercase tracking-wider text-[#C7B796] mb-2">
               Preferred Phase Affinity
             </legend>
@@ -153,7 +238,7 @@ export function renderProfileSetupOverlay(
             </div>
           </fieldset>
 
-          <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div class="flex flex-col gap-1.5">
               <label for="candidate-experience" class="text-xs font-semibold uppercase tracking-wider text-[#C7B796]">
                 Guild Experience
@@ -161,7 +246,7 @@ export function renderProfileSetupOverlay(
               <select
                 id="candidate-experience"
                 name="experience"
-                class="w-full px-3.5 py-2.5 rounded-md border border-[#334756] bg-[#0B141C] text-sm text-[#F4EBD9] focus:border-[#C9A463] focus:outline-none focus:ring-2 focus:ring-[#84EEFA]/70 cursor-pointer"
+                class="w-full px-3.5 py-2 rounded-md border border-[#334756] bg-[#0B141C] text-sm text-[#F4EBD9] focus:border-[#C9A463] focus:outline-none focus:ring-2 focus:ring-[#84EEFA]/70 cursor-pointer"
               >
                 ${expOptionsHtml}
               </select>
@@ -178,19 +263,20 @@ export function renderProfileSetupOverlay(
                 maxlength="60"
                 value="${escapeHtml(state.bio)}"
                 placeholder="e.g. Steady flask, pure distillate"
-                class="w-full px-3.5 py-2.5 rounded-md border border-[#334756] bg-[#0B141C] text-sm text-[#F4EBD9] placeholder-[#5F7382] focus:border-[#C9A463] focus:outline-none focus:ring-2 focus:ring-[#84EEFA]/70"
+                class="w-full px-3.5 py-2 rounded-md border border-[#334756] bg-[#0B141C] text-sm text-[#F4EBD9] placeholder-[#5F7382] focus:border-[#C9A463] focus:outline-none focus:ring-2 focus:ring-[#84EEFA]/70"
               />
             </div>
           </div>
 
-          <div class="mt-6 pt-5 border-t border-[#253643] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="mt-5 pt-4 border-t border-[#253643] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div class="flex items-center gap-3 min-w-0">
               <div
                 id="preview-crest-wrap"
-                class="w-10 h-10 rounded-full border-2 flex items-center justify-center shrink-0 bg-[#0D1720]"
+                data-testid="profile-avatar-preview"
+                class="w-11 h-11 rounded-full border-2 flex items-center justify-center shrink-0 overflow-hidden bg-[#0D1720]"
                 style="border-color: ${selectedPal.bright}"
               >
-                ${renderPhaseGlyphSvg(state.affinityPhase, 16, selectedPal)}
+                ${renderAvatarHtml(state.avatar, { size: 44, alt: 'Selected candidate avatar' })}
               </div>
               <div class="min-w-0">
                 <div id="preview-nickname" class="font-display text-base font-bold text-[#F4EBD9] truncate">
@@ -225,6 +311,10 @@ export function renderProfileSetupOverlay(
   const previewCrest = container.querySelector('#preview-crest-wrap');
   const previewNickname = container.querySelector('#preview-nickname');
   const previewMeta = container.querySelector('#preview-meta');
+  const avatarUploadInput = container.querySelector('#candidate-avatar-upload');
+  const avatarResetBtn = container.querySelector('#avatar-reset-btn');
+  const avatarErrorEl = container.querySelector('#avatar-upload-error');
+  const avatarPresetBtns = container.querySelectorAll('[data-avatar-preset]');
 
   const syncErrorsDom = () => {
     if (fullNameInput && fullNameErrorEl) {
@@ -264,11 +354,47 @@ export function renderProfileSetupOverlay(
     }
   };
 
+  const syncAvatarPickerDom = () => {
+    const pal = PHASE_PALETTE[state.affinityPhase];
+    avatarPresetBtns.forEach((btn) => {
+      const id = btn.dataset.avatarPreset;
+      const selected = state.avatar.kind === 'preset' && state.avatar.id === id;
+      btn.setAttribute('aria-pressed', String(selected));
+      btn.className = `group relative flex flex-col items-center p-1 rounded-full border-2 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-[#84EEFA] ${
+        selected
+          ? 'bg-[#172836] scale-105 shadow-[0_0_12px_rgba(132,238,250,0.28)]'
+          : 'border-[#2B3D4B] bg-[#0D1720] hover:border-[#6A8396] hover:scale-105'
+      }`;
+      btn.style.borderColor = selected ? pal.bright : '';
+    });
+
+    if (avatarResetBtn) {
+      if (state.avatar.kind === 'custom') {
+        avatarResetBtn.classList.remove('hidden');
+      } else {
+        avatarResetBtn.classList.add('hidden');
+      }
+    }
+
+    if (avatarErrorEl) {
+      if (state.avatarError) {
+        avatarErrorEl.textContent = state.avatarError;
+        avatarErrorEl.classList.remove('hidden');
+      } else {
+        avatarErrorEl.textContent = '';
+        avatarErrorEl.classList.add('hidden');
+      }
+    }
+  };
+
   const syncPreviewDom = () => {
     const pal = PHASE_PALETTE[state.affinityPhase];
     if (previewCrest) {
       previewCrest.style.borderColor = pal.bright;
-      previewCrest.innerHTML = renderPhaseGlyphSvg(state.affinityPhase, 16, pal);
+      previewCrest.innerHTML = renderAvatarHtml(state.avatar, {
+        size: 44,
+        alt: 'Selected candidate avatar',
+      });
     }
     if (previewNickname) {
       previewNickname.textContent = state.nickname.trim() || 'Choose a Nickname';
@@ -284,6 +410,49 @@ export function renderProfileSetupOverlay(
   container.querySelector('[data-profile-back]')?.addEventListener('click', (e) => {
     e.currentTarget.blur();
     onBack();
+  });
+
+  avatarPresetBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.avatarPreset;
+      if (!id) return;
+      state.avatar = { kind: 'preset', id };
+      state.avatarError = '';
+      syncAvatarPickerDom();
+      syncPreviewDom();
+    });
+  });
+
+  avatarUploadInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageToAvatarDataUrl(file);
+      const fallback =
+        state.avatar.kind === 'preset'
+          ? state.avatar.id
+          : (state.avatar.presetFallbackId ?? DEFAULT_AVATAR_ID);
+      state.avatar = { kind: 'custom', dataUrl, presetFallbackId: fallback };
+      state.avatarError = '';
+      syncAvatarPickerDom();
+      syncPreviewDom();
+    } catch (err) {
+      state.avatarError = err instanceof Error ? err.message : 'Unable to process image.';
+      syncAvatarPickerDom();
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  avatarResetBtn?.addEventListener('click', () => {
+    const fallbackId =
+      state.avatar.kind === 'custom' && state.avatar.presetFallbackId
+        ? state.avatar.presetFallbackId
+        : DEFAULT_AVATAR_ID;
+    state.avatar = { kind: 'preset', id: fallbackId };
+    state.avatarError = '';
+    syncAvatarPickerDom();
+    syncPreviewDom();
   });
 
   fullNameInput?.addEventListener('input', (e) => {
@@ -334,6 +503,7 @@ export function renderProfileSetupOverlay(
           titleEl.style.color = selected ? pal.bright : '#D4DFE6';
         }
       });
+      syncAvatarPickerDom();
       syncPreviewDom();
     });
   });
@@ -346,6 +516,7 @@ export function renderProfileSetupOverlay(
       affinityPhase: state.affinityPhase,
       experience: state.experience,
       bio: state.bio,
+      avatar: state.avatar,
     };
     const result =
       isEdit && initialProfile

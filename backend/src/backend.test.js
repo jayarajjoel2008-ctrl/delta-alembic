@@ -60,10 +60,12 @@ test('backend health, profile validation & persistence, and sequential stage pro
       affinityPhase: 'amber',
       experience: 'Journeyman',
       bio: 'Delta navigator',
+      avatar: { kind: 'preset', id: 'kitsune-yori' },
     });
     assert.equal(createdProfile.status, 200);
     const saved = createdProfile.data.profile;
     assert.equal(saved.nickname, 'Lyra_01');
+    assert.deepEqual(saved.avatar, { kind: 'preset', id: 'kitsune-yori' });
 
     const updatedProfile = await requestJson(baseUrl, 'PUT', '/api/profile', {
       fullName: 'Lyra Vance',
@@ -76,36 +78,54 @@ test('backend health, profile validation & persistence, and sequential stage pro
     const updated = updatedProfile.data.profile;
     assert.equal(updated.nickname, 'Lyra_Prime');
     assert.equal(updated.createdAt, saved.createdAt);
+    assert.deepEqual(updated.avatar, { kind: 'preset', id: 'kitsune-yori' });
 
-    // 3. Stage progression rejects locked stage 2 before stage 1 clear, accepts sequential clears, keeps faster time
+    // 3. Stage progression rejects locked stage 2 before stage 1 clear, accepts sequential clears, keeps faster time & higher score
     const lockedAttempt = await requestJson(baseUrl, 'POST', '/api/progress/clear', {
       stageIdx: 1,
       clearTime: 18.5,
+      score: 2100,
     });
     assert.equal(lockedAttempt.status, 400);
 
     const clear0 = await requestJson(baseUrl, 'POST', '/api/progress/clear', {
       stageIdx: 0,
       clearTime: 24.2,
+      score: 1980,
     });
     assert.equal(clear0.status, 200);
     const prog0 = clear0.data.progress;
     assert.deepEqual(prog0.clearedStages, [0]);
     assert.equal(prog0.bestTimes['0'], 24.2);
+    assert.equal(prog0.bestScores['0'], 1980);
+    assert.equal(prog0.lastScore, 1980);
 
     const clear0Faster = await requestJson(baseUrl, 'POST', '/api/progress/clear', {
       stageIdx: 0,
       clearTime: 19.7,
+      score: 2450,
     });
     assert.equal(clear0Faster.status, 200);
     const prog0Faster = clear0Faster.data.progress;
     assert.equal(prog0Faster.bestTimes['0'], 19.7);
+    assert.equal(prog0Faster.bestScores['0'], 2450);
+    assert.equal(prog0Faster.lastScore, 2450);
 
-    // 4. Reloading StateStore from disk restores persisted profile and progress
+    const attempt = await requestJson(baseUrl, 'POST', '/api/progress/attempt', {
+      score: 320,
+    });
+    assert.equal(attempt.status, 200);
+    assert.equal(attempt.data.progress.lastScore, 320);
+    assert.equal(attempt.data.progress.bestScores['0'], 2450);
+
+    // 4. Reloading StateStore from disk restores persisted profile, avatar, and scores
     const reloaded = new StateStore(dataFile);
     assert.equal(reloaded.getProfile()?.nickname, 'Lyra_Prime');
+    assert.deepEqual(reloaded.getProfile()?.avatar, { kind: 'preset', id: 'kitsune-yori' });
     assert.deepEqual(reloaded.getProgress().clearedStages, [0]);
     assert.equal(reloaded.getProgress().bestTimes[0], 19.7);
+    assert.equal(reloaded.getProgress().bestScores[0], 2450);
+    assert.equal(reloaded.getProgress().lastScore, 320);
   } finally {
     await new Promise((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
