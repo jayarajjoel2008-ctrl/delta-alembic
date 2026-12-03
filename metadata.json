@@ -1,6 +1,0 @@
-{
-  "name": "Delta Alembic",
-  "description": "A condense-driven 2D platformer set inside braided delta aqueducts. Condense vapor fractions through confluent-canal alembic arrays to isolate pure elixirs without overheating your flask while navigating red, amber, and cyan phase barriers and silted floodgate locks.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

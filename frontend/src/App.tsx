@@ -18,6 +18,14 @@ import { StageSelectOverlay } from './components/StageSelectOverlay';
 import { StatusModal } from './components/StatusModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { SoundEngine } from './game/audio';
+import {
+  fetchBackendProfile,
+  fetchBackendProgress,
+  mergeProgressStates,
+  pushBackendProfile,
+  pushBackendProgress,
+  recordBackendStageCleared,
+} from './game/api';
 import { computeHeatChromaticAberration } from './game/chromaticAberration';
 import { computeCoolingRateMetrics } from './game/coolingRate';
 import {
@@ -328,6 +336,7 @@ export default function App() {
   const handleCompleteProfile = useCallback(
     (profile: CandidateProfile) => {
       saveCandidateProfile(getSafeStorage(), profile);
+      void pushBackendProfile(profile);
       setCandidateProfile(profile);
       clearHeldInputs();
       syncBodyState('title');
@@ -427,10 +436,47 @@ export default function App() {
     syncBodyState,
   };
 
-  // Sync initial body dataset state on mount
+  // Sync initial body dataset state on mount and hydrate from backend API
   useEffect(() => {
     document.body.dataset.state = mapBodyDatasetState(statusRef.current);
-  }, []);
+
+    let cancelled = false;
+    const syncFromBackend = async () => {
+      const storage = getSafeStorage();
+      const [remoteProfile, remoteProgress] = await Promise.all([
+        fetchBackendProfile(),
+        fetchBackendProgress(),
+      ]);
+      if (cancelled) return;
+
+      if (remoteProfile) {
+        saveCandidateProfile(storage, remoteProfile);
+        setCandidateProfile(remoteProfile);
+      } else if (launch.profile) {
+        void pushBackendProfile(launch.profile);
+      }
+
+      if (remoteProgress) {
+        const merged = mergeProgressStates(progressRef.current, remoteProgress);
+        progressRef.current = merged;
+        saveProgress(storage, merged);
+        setProgress(merged);
+        if (
+          merged.clearedStages.length > remoteProgress.clearedStages.length ||
+          Object.keys(merged.bestTimes).some(
+            (k) => merged.bestTimes[Number(k)] !== remoteProgress.bestTimes[Number(k)]
+          )
+        ) {
+          void pushBackendProgress(merged);
+        }
+      }
+    };
+
+    void syncFromBackend();
+    return () => {
+      cancelled = true;
+    };
+  }, [launch.profile]);
 
   // Mount isolated canvas, ResizeObserver, unified input listeners, and 60fps loop ONCE
   useEffect(() => {
@@ -897,6 +943,7 @@ export default function App() {
             );
             progressRef.current = nextProgress;
             saveProgress(getSafeStorage(), nextProgress);
+            void recordBackendStageCleared(sim.level.index, sim.elapsed);
             setProgress(nextProgress);
             const nextBest = nextProgress.bestTimes[sim.level.index] ?? sim.elapsed;
             setSummary(buildRunSummary(sim, nextBest));

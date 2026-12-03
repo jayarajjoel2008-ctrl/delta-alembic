@@ -1,20 +1,32 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Delta Alembic
 
-# Run and deploy your AI Studio app
+A condense-driven 2D platformer set inside braided delta aqueducts. Condense vapor fractions through confluent-canal alembic arrays to isolate pure elixirs without overheating your flask while navigating red, amber, and cyan phase barriers and silted floodgate locks.
 
-This contains everything you need to run your app locally.
+## Project Structure
 
-View your app in AI Studio: https://ai.studio/apps/ca23c79a-9efb-4bf3-a52f-772a8e249101
+- `frontend/` — React, TypeScript, Tailwind CSS, and Vite web application (`http://localhost:3000`)
+- `backend/` — Express and TypeScript REST API & static asset server (`http://localhost:3001`)
+- `scripts/` — Root development runner
 
-## Run Locally
+## Getting Started
 
-**Prerequisites:**  Node.js
+**Prerequisites:** Node.js 20+
 
+1. Install dependencies for both `frontend` and `backend`:
+   ```bash
+   npm run install:all
+   ```
+2. Start both the backend API server and frontend Vite dev server:
+   ```bash
+   npm run dev
+   ```
+   - Frontend: `http://localhost:3000` (proxies `/api/*` to `http://localhost:3001`)
+   - Backend API: `http://localhost:3001/api/health`
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Scripts
+
+- `npm run dev` — Run frontend and backend concurrently in development mode
+- `npm run lint` — Type-check both `frontend` and `backend`
+- `npm test` — Run all unit and API integration tests
+- `npm run build` — Build both `frontend/dist` and `backend/dist`
+- `npm start` — Run the production backend server (serves API and `frontend/dist`)
