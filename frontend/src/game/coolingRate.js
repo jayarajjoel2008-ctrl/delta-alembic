@@ -101,7 +101,58 @@ function computeCoolingRateMetrics(input) {
     ariaLabel
   };
 }
+
+/**
+ * Computes glow and pulse metrics for the secondary 'heat-venting' icon next to
+ * the primary heat bar whenever the flask is inside a Cooling Cascade zone.
+ */
+function computeHeatVentPulseMetrics(input) {
+  const active = Boolean(input?.inCoolingCascade);
+  const reducedMotion = Boolean(input?.reducedMotion);
+
+  if (!active) {
+    return {
+      active: false,
+      opacity: 0.26,
+      glowStrength: 0,
+      scale: 1,
+      ringOpacity: 0,
+      color: "#5C7484",
+      ariaLabel: "Cooling zone inactive"
+    };
+  }
+
+  const heat = Number.isFinite(input?.heat) ? Math.max(0, Math.min(100, input.heat)) : 0;
+  const heatBoost = heat > 1 ? 0.15 : 0;
+
+  if (reducedMotion) {
+    return {
+      active: true,
+      opacity: 0.95,
+      glowStrength: Math.min(1, 0.8 + heatBoost),
+      scale: 1,
+      ringOpacity: 0.65,
+      color: CASCADE_COLOR,
+      ariaLabel: `Cooling zone active: rapid heat venting (-${CASCADE_COOL_RATE}%/s)`
+    };
+  }
+
+  const safeTime = Math.max(0, Number.isFinite(input?.timeSeconds) ? input.timeSeconds : 0);
+  const pulse = 0.5 - 0.5 * Math.cos(safeTime * Math.PI * 2 * 2.2);
+
+  return {
+    active: true,
+    opacity: 0.78 + 0.22 * pulse,
+    glowStrength: Math.min(1, 0.55 + 0.35 * pulse + heatBoost),
+    scale: 1 + 0.13 * pulse,
+    ringOpacity: 0.28 + 0.62 * pulse,
+    color: CASCADE_COLOR,
+    ariaLabel: `Cooling zone active: rapid heat venting (-${CASCADE_COOL_RATE}%/s)`
+  };
+}
+
 export {
   MAX_COOL_RATE,
-  computeCoolingRateMetrics
+  computeCoolingRateMetrics,
+  computeHeatVentPulseMetrics
 };

@@ -17,7 +17,7 @@ import {
   computeHeatChromaticAberration,
   HEAT_ABERRATION_THRESHOLD
 } from "./chromaticAberration.js";
-import { computeCoolingRateMetrics } from "./coolingRate.js";
+import { computeCoolingRateMetrics, computeHeatVentPulseMetrics } from "./coolingRate.js";
 import { computeBarrierVignetteMetrics, computePhaseSwitchEnergy, computePhaseSwitchShake } from "./renderer.js";
 import { createCursorState, resolveCursorPhase, stepCursorState } from "./cursorState.js";
 import { createPhaseRingSpring, stepPhaseRingSpring } from "./hudSpring.js";
@@ -1062,4 +1062,55 @@ test("automatic gameplay score calculation updates total & lastScore dynamically
   const restored = loadProgress(mockStorage, LEVELS.length);
   assert.equal(getTotalScore(restored), fastClean + stage2Score);
   assert.equal(restored.lastScore, stage2Score);
+});
+
+test("secondary heat-venting HUD pulse icon glows in cooling zones and respects reduced motion", () => {
+  // Outside cooling zone: dormant, zero glow, unit scale
+  const idle = computeHeatVentPulseMetrics({
+    inCoolingCascade: false,
+    heat: 65,
+    timeSeconds: 0.4,
+    reducedMotion: false
+  });
+  assert.equal(idle.active, false);
+  assert.equal(idle.glowStrength, 0);
+  assert.equal(idle.ringOpacity, 0);
+  assert.equal(idle.scale, 1);
+
+  // Inside cooling zone: active ice-cyan glow with smooth pulsing
+  const valley = computeHeatVentPulseMetrics({
+    inCoolingCascade: true,
+    heat: 65,
+    timeSeconds: 0,
+    reducedMotion: false
+  });
+  const peak = computeHeatVentPulseMetrics({
+    inCoolingCascade: true,
+    heat: 65,
+    timeSeconds: 0.5 / 2.2,
+    reducedMotion: false
+  });
+  assert.equal(valley.active, true);
+  assert.equal(peak.active, true);
+  assert.equal(peak.color, "#8CEEFF");
+  assert.ok(valley.glowStrength > 0.5 && peak.glowStrength > valley.glowStrength);
+  assert.ok(peak.scale > valley.scale && peak.ringOpacity > valley.ringOpacity);
+
+  // Reduced motion keeps steady glow without scale oscillation
+  const rmA = computeHeatVentPulseMetrics({
+    inCoolingCascade: true,
+    heat: 65,
+    timeSeconds: 0,
+    reducedMotion: true
+  });
+  const rmB = computeHeatVentPulseMetrics({
+    inCoolingCascade: true,
+    heat: 65,
+    timeSeconds: 0.5 / 2.2,
+    reducedMotion: true
+  });
+  assert.equal(rmA.active, true);
+  assert.equal(rmA.scale, 1);
+  assert.equal(rmA.glowStrength, rmB.glowStrength);
+  assert.equal(rmA.opacity, rmB.opacity);
 });

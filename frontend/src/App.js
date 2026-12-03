@@ -1,5 +1,10 @@
 import { renderCandidateLandingOverlay } from './components/CandidateLandingOverlay.js';
-import { applyCoolDownHudDom, formatTime, mountGameHud } from './components/GameHud.js';
+import {
+  applyCoolDownHudDom,
+  applyHeatVentPulseDom,
+  formatTime,
+  mountGameHud,
+} from './components/GameHud.js';
 import { applyHeatAberrationDom, getHeatAberrationRefs } from './components/HeatAberrationOverlay.js';
 import { applyCursorDom, initPhaseCursor } from './components/PhaseCursor.js';
 import { renderProfileSetupOverlay } from './components/ProfileSetupOverlay.js';
@@ -17,7 +22,10 @@ import {
 } from './game/api.js';
 import { SoundEngine } from './game/audio.js';
 import { computeHeatChromaticAberration } from './game/chromaticAberration.js';
-import { computeCoolingRateMetrics } from './game/coolingRate.js';
+import {
+  computeCoolingRateMetrics,
+  computeHeatVentPulseMetrics,
+} from './game/coolingRate.js';
 import { createCursorState, resolveCursorPhase, stepCursorState } from './game/cursorState.js';
 import { createPhaseRingSpring, stepPhaseRingSpring } from './game/hudSpring.js';
 import { LEVELS } from './game/levels.js';
@@ -696,6 +704,16 @@ export function initApp() {
         condenseHeld: sim.player.condensing,
         inCoolingCascade: sim.player.inCoolingCascade,
         inSteamJet: sim.player.inSteamJet,
+        timeSeconds: sim.waterTime,
+        reducedMotion: Boolean(reducedMotionQuery?.matches),
+      })
+    );
+
+    applyHeatVentPulseDom(
+      refs.heatVent,
+      computeHeatVentPulseMetrics({
+        inCoolingCascade: sim.player.inCoolingCascade,
+        heat: sim.player.heat,
         timeSeconds: sim.waterTime,
         reducedMotion: Boolean(reducedMotionQuery?.matches),
       })

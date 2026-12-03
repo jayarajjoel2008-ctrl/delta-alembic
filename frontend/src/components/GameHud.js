@@ -1,4 +1,7 @@
-import { computeCoolingRateMetrics } from '../game/coolingRate.js';
+import {
+  computeCoolingRateMetrics,
+  computeHeatVentPulseMetrics,
+} from '../game/coolingRate.js';
 import { PHASE_PALETTE } from '../game/types.js';
 import { escapeHtml, renderPhaseGlyphSvg } from './dom.js';
 
@@ -98,6 +101,37 @@ export function applyCoolDownHudDom(refs, m) {
   }
 }
 
+/**
+ * Updates the secondary small 'heat-venting' pulse icon next to the primary
+ * heat bar so it glows cleanly whenever the flask enters a cooling zone.
+ */
+export function applyHeatVentPulseDom(refs, m) {
+  const wrap = refs.wrap;
+  if (!wrap) return;
+
+  const activeStr = m.active ? 'true' : 'false';
+  if (wrap.dataset.active !== activeStr) {
+    wrap.dataset.active = activeStr;
+    wrap.setAttribute('aria-label', m.ariaLabel);
+    wrap.title = m.ariaLabel;
+  }
+
+  wrap.style.opacity = m.opacity.toFixed(3);
+  wrap.style.transform = `scale(${m.scale.toFixed(3)})`;
+  wrap.style.borderColor = m.active ? '#8CEEFF' : '#2C3D4A';
+  wrap.style.backgroundColor = m.active ? 'rgba(22, 68, 84, 0.92)' : 'rgba(11, 18, 24, 0.72)';
+  wrap.style.boxShadow = m.active
+    ? `0 0 ${(6 + m.glowStrength * 8).toFixed(1)}px rgba(104, 227, 242, ${(0.45 + m.glowStrength * 0.45).toFixed(2)}), inset 0 0 4px rgba(140, 238, 255, ${(0.25 + m.glowStrength * 0.35).toFixed(2)})`
+    : 'none';
+
+  if (refs.ring) {
+    refs.ring.style.opacity = m.ringOpacity.toFixed(3);
+  }
+  if (refs.glyph && refs.glyph.getAttribute('stroke') !== m.color) {
+    refs.glyph.setAttribute('stroke', m.color);
+  }
+}
+
 export function mountGameHud(
   container,
   { hud, muted, onToggleMute, onPause, onRestart }
@@ -110,6 +144,11 @@ export function mountGameHud(
     condenseHeld: hud.condenseHeld,
     inCoolingCascade: hud.inCooling,
     inSteamJet: hud.inSteamJet,
+    timeSeconds: hud.elapsed,
+  });
+  const initialVentPulse = computeHeatVentPulseMetrics({
+    inCoolingCascade: hud.inCooling,
+    heat: hud.heat,
     timeSeconds: hud.elapsed,
   });
 
@@ -175,17 +214,46 @@ export function mountGameHud(
               </div>
             </div>
 
-            <div class="relative h-2.5 w-full rounded-sm bg-[#0B1218] border border-[#344653] overflow-hidden">
+            <div class="flex items-center gap-1.5 w-full">
+              <div class="relative h-2.5 flex-1 rounded-sm bg-[#0B1218] border border-[#344653] overflow-hidden">
+                <div
+                  id="hud-ghost-heat"
+                  class="absolute inset-y-0 left-0 bg-[#F2DEC0]/40 origin-left"
+                  style="width: 100%; transform: scaleX(${Math.min(1, hud.ghostHeat / 100)})"
+                ></div>
+                <div
+                  id="hud-heat-fill"
+                  class="absolute inset-y-0 left-0 origin-left"
+                  style="width: 100%; transform: scaleX(${Math.min(1, hud.heat / 100)})"
+                ></div>
+              </div>
               <div
-                id="hud-ghost-heat"
-                class="absolute inset-y-0 left-0 bg-[#F2DEC0]/40 origin-left"
-                style="width: 100%; transform: scaleX(${Math.min(1, hud.ghostHeat / 100)})"
-              ></div>
-              <div
-                id="hud-heat-fill"
-                class="absolute inset-y-0 left-0 origin-left"
-                style="width: 100%; transform: scaleX(${Math.min(1, hud.heat / 100)})"
-              ></div>
+                id="hud-heat-vent-zone"
+                data-testid="heat-venting-pulse"
+                data-active="${initialVentPulse.active ? 'true' : 'false'}"
+                title="${escapeHtml(initialVentPulse.ariaLabel)}"
+                aria-label="${escapeHtml(initialVentPulse.ariaLabel)}"
+                class="relative w-4 h-4 rounded-full border flex items-center justify-center shrink-0 will-change-transform transition-colors duration-150"
+                style="opacity: ${initialVentPulse.opacity}; transform: scale(${initialVentPulse.scale}); border-color: ${
+                  initialVentPulse.active ? '#8CEEFF' : '#2C3D4A'
+                }; background-color: ${
+                  initialVentPulse.active ? 'rgba(22, 68, 84, 0.92)' : 'rgba(11, 18, 24, 0.72)'
+                }"
+              >
+                <span
+                  id="hud-heat-vent-ring"
+                  aria-hidden="true"
+                  class="pointer-events-none absolute -inset-0.5 rounded-full border border-[#8CEEFF]"
+                  style="opacity: ${initialVentPulse.ringOpacity}"
+                ></span>
+                <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <g id="hud-heat-vent-glyph" stroke="${initialVentPulse.color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M6 1.6 V6.6" />
+                    <path d="M3.4 4.2 L6 1.6 L8.6 4.2" />
+                    <path d="M2.4 9.2 Q4.2 7.8 6 9.2 T9.6 9.2" />
+                  </g>
+                </svg>
+              </div>
             </div>
           </div>
         </div>
@@ -352,6 +420,11 @@ export function mountGameHud(
       chevron2: container.querySelector('#hud-cooldown-c2'),
       rate: container.querySelector('#hud-cooldown-rate'),
     },
+    heatVent: {
+      wrap: container.querySelector('#hud-heat-vent-zone'),
+      ring: container.querySelector('#hud-heat-vent-ring'),
+      glyph: container.querySelector('#hud-heat-vent-glyph'),
+    },
   };
 
   muteBtn?.addEventListener('click', (e) => {
@@ -446,6 +519,14 @@ export function mountGameHud(
     if (timer) {
       timer.textContent = formatTime(nextHud.elapsed);
     }
+    applyHeatVentPulseDom(
+      liveRefs.heatVent,
+      computeHeatVentPulseMetrics({
+        inCoolingCascade: nextHud.inCooling,
+        heat: nextHud.heat,
+        timeSeconds: nextHud.elapsed,
+      })
+    );
 
     if (phaseDial) {
       phaseDial.style.borderColor = nextHud.phaseWarning ? aPal.bright : '#6C5D43';
