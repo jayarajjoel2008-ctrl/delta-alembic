@@ -18,7 +18,13 @@ import {
   HEAT_ABERRATION_THRESHOLD
 } from "./chromaticAberration.js";
 import { computeCoolingRateMetrics, computeHeatVentPulseMetrics } from "./coolingRate.js";
-import { computeBarrierVignetteMetrics, computePhaseSwitchEnergy, computePhaseSwitchShake } from "./renderer.js";
+import {
+  HEAT_FOG_THRESHOLD,
+  computeBarrierVignetteMetrics,
+  computeHeatFogOfWar,
+  computePhaseSwitchEnergy,
+  computePhaseSwitchShake
+} from "./renderer.js";
 import { createCursorState, resolveCursorPhase, stepCursorState } from "./cursorState.js";
 import { createPhaseRingSpring, stepPhaseRingSpring } from "./hudSpring.js";
 import { getPurificationPalette, ParticlePool } from "./particles.js";
@@ -1113,4 +1119,42 @@ test("secondary heat-venting HUD pulse icon glows in cooling zones and respects 
   assert.equal(rmA.scale, 1);
   assert.equal(rmA.glowStrength, rmB.glowStrength);
   assert.equal(rmA.opacity, rmB.opacity);
+});
+
+test("fog-of-war activates strictly above 70% heat, tightens visibility as heat rises, and respects title/reduced-motion", () => {
+  assert.equal(HEAT_FOG_THRESHOLD, 70);
+  const sim = createSimulationState(LEVELS[0]);
+
+  // Inactive at or below 70% heat
+  for (const safeHeat of [0, 45, 70]) {
+    sim.player.heat = safeHeat;
+    const fog = computeHeatFogOfWar(sim, false, false);
+    assert.equal(fog.active, false, `fog must stay off at heat=${safeHeat}`);
+    assert.equal(fog.outerOpacity, 0);
+  }
+
+  // Suppressed in title/landing mode even when hot
+  sim.player.heat = 95;
+  assert.equal(computeHeatFogOfWar(sim, true, false).active, false);
+
+  // Activates >70% and progressively shrinks clear radius while thickening outer fog toward 100%
+  sim.player.heat = 75;
+  const fog75 = computeHeatFogOfWar(sim, false, true);
+  sim.player.heat = 95;
+  const fog95 = computeHeatFogOfWar(sim, false, true);
+
+  assert.equal(fog75.active, true);
+  assert.equal(fog95.active, true);
+  assert.equal(fog95.playerX, sim.player.x + sim.player.w / 2);
+  assert.equal(fog95.playerY, sim.player.y + sim.player.h / 2);
+  assert.ok(fog95.clearRadius < fog75.clearRadius, "higher heat should shrink clear visibility pocket");
+  assert.ok(fog95.clearRadius >= 115, "immediate player surroundings must remain legible");
+  assert.ok(fog95.outerOpacity > fog75.outerOpacity && fog95.outerOpacity <= 0.94);
+
+  // Reduced motion eliminates breathing oscillation
+  sim.waterTime = 0.2;
+  const rmA = computeHeatFogOfWar(sim, false, true);
+  sim.waterTime = 1.4;
+  const rmB = computeHeatFogOfWar(sim, false, true);
+  assert.equal(rmA.clearRadius, rmB.clearRadius);
 });

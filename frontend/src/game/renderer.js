@@ -324,6 +324,10 @@ function renderScene(ctx, sim, particles, vp, isTitleMode, chromaticAberration, 
     sim.level.siltTideAmplitude ?? 0,
     sim.waterTime
   );
+  const fogOfWar = computeHeatFogOfWar(sim, isTitleMode, reducedMotion);
+  if (fogOfWar.active) {
+    drawHeatFogOfWar(ctx, sim, fogOfWar, reducedMotion);
+  }
   if (!isTitleMode && (sim.player.heat > 74 || sim.player.integrity === 1)) {
     drawCriticalVignette(ctx, sim);
   }
@@ -1310,6 +1314,83 @@ function drawBarrierVignetteFlash(ctx, particles, reducedMotion = false) {
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
   ctx.restore();
 }
+const HEAT_FOG_THRESHOLD = 70;
+
+function computeHeatFogOfWar(sim, isTitleMode = false, reducedMotion = false) {
+  const heat = sim?.player?.heat;
+  if (isTitleMode || !Number.isFinite(heat) || heat <= HEAT_FOG_THRESHOLD) {
+    return {
+      active: false,
+      intensity: 0,
+      playerX: sim?.player ? sim.player.x + sim.player.w / 2 : WORLD_WIDTH / 2,
+      playerY: sim?.player ? sim.player.y + sim.player.h / 2 : WORLD_HEIGHT / 2,
+      clearRadius: WORLD_WIDTH,
+      fogOuterRadius: WORLD_WIDTH,
+      outerOpacity: 0,
+      steamVeilAlpha: 0,
+    };
+  }
+
+  const normalized = clamp01((heat - HEAT_FOG_THRESHOLD) / (100 - HEAT_FOG_THRESHOLD));
+  const intensity = 0.25 + 0.75 * Math.pow(normalized, 0.8);
+  const breath = reducedMotion
+    ? 0
+    : Math.sin((sim.waterTime || 0) * 2.6) * 8 * (0.4 + 0.6 * normalized);
+  const clearRadius = Math.max(115, 270 - 135 * Math.pow(normalized, 0.85) + breath);
+  const fogOuterRadius = clearRadius + (210 - 65 * normalized);
+  const outerOpacity = Math.min(0.94, 0.56 + 0.38 * intensity);
+  const steamVeilAlpha = 0.08 + 0.14 * intensity;
+
+  return {
+    active: true,
+    intensity,
+    playerX: sim.player.x + sim.player.w / 2,
+    playerY: sim.player.y + sim.player.h / 2,
+    clearRadius,
+    fogOuterRadius,
+    outerOpacity,
+    steamVeilAlpha,
+  };
+}
+
+function drawHeatFogOfWar(ctx, sim, fog, reducedMotion = false) {
+  if (!fog || !fog.active) return;
+
+  ctx.save();
+  // 1. Player-centered radial fog-of-war shroud obscuring distant aqueduct geometry
+  const grad = ctx.createRadialGradient(
+    fog.playerX,
+    fog.playerY,
+    fog.clearRadius,
+    fog.playerX,
+    fog.playerY,
+    fog.fogOuterRadius
+  );
+  grad.addColorStop(0, "rgba(8, 13, 19, 0)");
+  grad.addColorStop(0.45, `rgba(11, 17, 24, ${(fog.outerOpacity * 0.58).toFixed(3)})`);
+  grad.addColorStop(1, `rgba(7, 11, 16, ${fog.outerOpacity.toFixed(3)})`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // 2. Drifting thermal-steam haze pockets outside the player's clear pocket
+  const t = reducedMotion ? 0 : sim.waterTime || 0;
+  const puffCount = 6;
+  for (let i = 0; i < puffCount; i++) {
+    const angle = (Math.PI * 2 * i) / puffCount + t * (i % 2 === 0 ? 0.18 : -0.14);
+    const dist = fog.fogOuterRadius * (0.85 + 0.28 * ((i * 37) % 5) / 4);
+    const px = fog.playerX + Math.cos(angle) * dist;
+    const py = fog.playerY + Math.sin(angle) * dist * 0.7;
+    const pr = 175 + 45 * Math.sin(t * 1.4 + i);
+    const puffGrad = ctx.createRadialGradient(px, py, 10, px, py, pr);
+    const tint = i % 2 === 0 ? "44, 58, 70" : "138, 78, 52";
+    puffGrad.addColorStop(0, `rgba(${tint}, ${fog.steamVeilAlpha.toFixed(3)})`);
+    puffGrad.addColorStop(1, `rgba(${tint}, 0)`);
+    ctx.fillStyle = puffGrad;
+    ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+  }
+  ctx.restore();
+}
+
 function drawCriticalVignette(ctx, sim) {
   const heatFactor = Math.max(0, (sim.player.heat - 74) / 26);
   const lowHpFactor = sim.player.integrity === 1 ? 0.3 : 0;
@@ -1389,7 +1470,9 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 export {
+  HEAT_FOG_THRESHOLD,
   computeBarrierVignetteMetrics,
+  computeHeatFogOfWar,
   computePhaseSwitchEnergy,
   computePhaseSwitchShake,
   computeViewportTransform,
