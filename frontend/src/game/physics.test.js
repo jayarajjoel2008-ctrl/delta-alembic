@@ -30,7 +30,13 @@ import {
   computeSmoothPhaseColor
 } from "./renderer.js";
 import { createCursorState, resolveCursorPhase, stepCursorState } from "./cursorState.js";
-import { createPhaseRingSpring, stepPhaseRingSpring } from "./hudSpring.js";
+import {
+  createPhaseRingSpring,
+  createPhaseShiftEffects,
+  HUD_PHASE_SPARK_COUNT,
+  stepPhaseRingSpring,
+  stepPhaseShiftEffects
+} from "./hudSpring.js";
 import { getPurificationPalette, ParticlePool } from "./particles.js";
 import {
   ANIME_AVATARS,
@@ -1222,4 +1228,56 @@ test("particle pool supports rising expanding smoke plumes for steam and thermal
   assert.equal(smoke.active, true);
   assert.ok(smoke.y < initialY, "smoke plume rises upward");
   assert.ok(smoke.size > initialSize, "smoke plume expands naturally as it disperses");
+});
+
+test("HUD phase cycle indicator triggers smooth pulse ring and radial particle sparks across red, amber, and cyan shifts", () => {
+  const fx = createPhaseShiftEffects("cyan");
+  assert.equal(fx.pulseActive, false);
+
+  for (const nextPhase of ["amber", "red", "cyan"]) {
+    const pal = PHASE_PALETTE[nextPhase];
+    const startOut = stepPhaseShiftEffects(fx, nextPhase, 1 / 60, false, false);
+    assert.equal(startOut.activePhase, nextPhase);
+    assert.equal(startOut.pulseActive, true, `shift to ${nextPhase} must start smooth pulse animation`);
+    assert.equal(startOut.phaseColor, pal.fill);
+    assert.equal(startOut.phaseBright, pal.bright);
+    assert.ok(startOut.ringScale >= 0.92 && startOut.ringOpacity > 0.1);
+    assert.ok(startOut.dialGlowOpacity > 0.15);
+
+    const activeSparks = startOut.sparks.filter((s) => s.active);
+    assert.equal(activeSparks.length, HUD_PHASE_SPARK_COUNT, `shift to ${nextPhase} emits all radial sparks`);
+    assert.ok(
+      activeSparks.some((s) => s.color === pal.bright || s.color === pal.fill),
+      "HUD sparks match active phase palette"
+    );
+
+    const firstRadialDist = Math.hypot(activeSparks[0].x - 20, activeSparks[0].y - 20);
+    let midOut = startOut;
+    let peakDialGlow = startOut.dialGlowOpacity;
+    for (let i = 0; i < 12; i++) {
+      midOut = stepPhaseShiftEffects(fx, nextPhase, 1 / 60, false, false);
+      peakDialGlow = Math.max(peakDialGlow, midOut.dialGlowOpacity);
+    }
+    assert.ok(peakDialGlow > 0.5, "phase shift glow flare rises brightly during pulse");
+    const laterRadialDist = Math.hypot(midOut.sparks[0].x - 20, midOut.sparks[0].y - 20);
+    assert.ok(laterRadialDist > firstRadialDist, "sparks radiate outward around HUD dial");
+    assert.ok(midOut.ringScale > startOut.ringScale, "pulse shock-ring expands smoothly outward");
+
+    // Finish full animation cycle so sparks and pulse settle cleanly
+    let endOut = midOut;
+    for (let i = 0; i < 55; i++) {
+      endOut = stepPhaseShiftEffects(fx, nextPhase, 1 / 60, false, false);
+    }
+    assert.equal(endOut.pulseActive, false, "pulse cleanly completes after duration");
+    assert.equal(endOut.ringOpacity, 0);
+    assert.ok(endOut.sparks.every((s) => !s.active), "sparks retire cleanly after lifetime");
+  }
+
+  // Reduced motion disables pulse ring & sparks while preserving clean phase state
+  const rmOut = stepPhaseShiftEffects(fx, "red", 1 / 60, true, true);
+  assert.equal(rmOut.activePhase, "red");
+  assert.equal(rmOut.pulseActive, false);
+  assert.equal(rmOut.ringOpacity, 0);
+  assert.equal(rmOut.glyphScale, 1);
+  assert.ok(rmOut.sparks.every((s) => !s.active));
 });

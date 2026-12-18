@@ -2,7 +2,8 @@ import {
   computeCoolingRateMetrics,
   computeHeatVentPulseMetrics,
 } from '../game/coolingRate.js';
-import { PHASE_PALETTE } from '../game/types.js';
+import { HUD_PHASE_SPARK_COUNT } from '../game/hudSpring.js';
+import { PHASE_ORDER, PHASE_PALETTE } from '../game/types.js';
 import { escapeHtml, renderPhaseGlyphSvg } from './dom.js';
 
 function renderFlaskIntegrityPip(state) {
@@ -132,6 +133,86 @@ export function applyHeatVentPulseDom(refs, m) {
   }
 }
 
+/**
+ * Applies smooth HUD phase-cycle pulse animations, dial glow, cycle pips, and
+ * radial particle sparks whenever the active phase shifts across red, amber, and cyan.
+ */
+export function applyPhaseShiftHudDom(refs, fxOut, phaseWarning = false) {
+  if (!refs || !fxOut) return;
+  const pal = PHASE_PALETTE[fxOut.activePhase] ?? PHASE_PALETTE.cyan;
+
+  if (refs.dial) {
+    const glowRgb =
+      fxOut.activePhase === 'red'
+        ? '224, 79, 69'
+        : fxOut.activePhase === 'amber'
+          ? '229, 155, 46'
+          : '34, 181, 199';
+    const baseShadow = '0 4px 16px rgba(0, 0, 0, 0.42)';
+    refs.dial.style.boxShadow =
+      fxOut.dialGlowOpacity > 0.02
+        ? `${baseShadow}, 0 0 ${fxOut.dialGlowSpread.toFixed(1)}px rgba(${glowRgb}, ${fxOut.dialGlowOpacity.toFixed(3)}), inset 0 0 10px rgba(${glowRgb}, ${(fxOut.dialGlowOpacity * 0.28).toFixed(3)})`
+        : baseShadow;
+    refs.dial.dataset.phase = fxOut.activePhase;
+    refs.dial.dataset.pulsing = fxOut.pulseActive ? 'true' : 'false';
+    if (phaseWarning) {
+      refs.dial.style.borderColor = pal.bright;
+    }
+  }
+
+  if (refs.pulseRing) {
+    refs.pulseRing.style.opacity = fxOut.ringOpacity.toFixed(3);
+    refs.pulseRing.style.transform = `scale(${fxOut.ringScale.toFixed(4)})`;
+    refs.pulseRing.style.borderColor = pal.bright;
+  }
+
+  if (refs.pulseHalo) {
+    refs.pulseHalo.style.opacity = fxOut.haloOpacity.toFixed(3);
+    refs.pulseHalo.style.transform = `scale(${fxOut.haloScale.toFixed(4)})`;
+    refs.pulseHalo.style.backgroundColor = pal.glow;
+  }
+
+  if (refs.glyph) {
+    refs.glyph.style.transform = `scale(${fxOut.glyphScale.toFixed(4)})`;
+  }
+
+  if (refs.sparks && fxOut.sparks) {
+    const len = Math.min(refs.sparks.length, fxOut.sparks.length);
+    for (let i = 0; i < len; i++) {
+      const node = refs.sparks[i];
+      const s = fxOut.sparks[i];
+      if (!node) continue;
+      if (!s.active || s.opacity <= 0.01) {
+        if (node.getAttribute('opacity') !== '0') {
+          node.setAttribute('opacity', '0');
+        }
+        continue;
+      }
+      node.setAttribute('cx', s.x.toFixed(2));
+      node.setAttribute('cy', s.y.toFixed(2));
+      node.setAttribute('r', Math.max(0.7, s.size * (0.45 + s.opacity * 0.55)).toFixed(2));
+      node.setAttribute('fill', s.color);
+      node.setAttribute('opacity', s.opacity.toFixed(3));
+    }
+  }
+
+  if (refs.cyclePips) {
+    for (let i = 0; i < refs.cyclePips.length; i++) {
+      const pip = refs.cyclePips[i];
+      if (!pip) continue;
+      const pPhase = pip.dataset.phase;
+      const isCurrent = pPhase === fxOut.activePhase;
+      const pPal = PHASE_PALETTE[pPhase] ?? pal;
+      pip.style.backgroundColor = isCurrent ? pPal.bright : 'rgba(51, 67, 78, 0.7)';
+      pip.style.transform = isCurrent
+        ? `scale(${(1.15 + (fxOut.pulseActive ? (fxOut.glyphScale - 1) * 1.4 : 0)).toFixed(3)})`
+        : 'scale(0.85)';
+      pip.style.boxShadow = isCurrent ? `0 0 6px ${pPal.bright}` : 'none';
+      pip.style.opacity = isCurrent ? '1' : '0.52';
+    }
+  }
+}
+
 export function mountGameHud(
   container,
   { hud, muted, onToggleMute, onPause, onRestart }
@@ -151,6 +232,29 @@ export function mountGameHud(
     heat: hud.heat,
     timeSeconds: hud.elapsed,
   });
+
+  const sparkCirclesHtml = Array.from({ length: HUD_PHASE_SPARK_COUNT })
+    .map(
+      (_, i) =>
+        `<circle id="hud-phase-spark-${i}" cx="20" cy="20" r="2" fill="${activePal.bright}" opacity="0" />`
+    )
+    .join('');
+
+  const cyclePipsHtml = PHASE_ORDER.map((pKey) => {
+    const pPal = PHASE_PALETTE[pKey];
+    const isCurrent = pKey === hud.activePhase;
+    return `<span
+      data-phase="${pKey}"
+      data-testid="phase-cycle-pip-${pKey}"
+      class="w-2 h-2 rounded-full transition-all duration-200 will-change-transform"
+      style="background-color: ${isCurrent ? pPal.bright : 'rgba(51, 67, 78, 0.7)'}; opacity: ${
+        isCurrent ? 1 : 0.52
+      }; transform: scale(${isCurrent ? 1.15 : 0.85}); box-shadow: ${
+        isCurrent ? `0 0 6px ${pPal.bright}` : 'none'
+      }"
+      title="${pPal.name} Phase"
+    ></span>`;
+  }).join('');
 
   container.innerHTML = `
     <div class="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-4">
@@ -260,14 +364,40 @@ export function mountGameHud(
 
         <div
           id="hud-phase-dial"
-          class="flex items-center gap-3 px-3.5 py-2 rounded-md border"
+          class="relative flex items-center gap-3 px-3.5 py-2 rounded-md border transition-colors duration-200"
           data-testid="phase-dial"
+          data-phase="${hud.activePhase}"
+          data-pulsing="false"
           style="background-color: rgba(13, 21, 28, 0.9); border-color: ${
             hud.phaseWarning ? activePal.bright : '#6C5D43'
           }; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42)"
         >
           <div id="hud-phase-ring-wrap" class="relative w-10 h-10 flex items-center justify-center shrink-0 will-change-transform">
-            <svg width="40" height="40" viewBox="0 0 40 40" class="-rotate-90 overflow-visible">
+            <span
+              id="hud-phase-pulse-halo"
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-0 rounded-full will-change-transform"
+              style="opacity: 0; background-color: ${activePal.glow}"
+            ></span>
+            <span
+              id="hud-phase-pulse-ring"
+              data-testid="phase-pulse-ring"
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-0 rounded-full border-2 will-change-transform"
+              style="opacity: 0; border-color: ${activePal.bright}"
+            ></span>
+            <svg
+              id="hud-phase-sparks-svg"
+              data-testid="phase-sparks-layer"
+              width="40"
+              height="40"
+              viewBox="0 0 40 40"
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-0 overflow-visible"
+            >
+              ${sparkCirclesHtml}
+            </svg>
+            <svg width="40" height="40" viewBox="0 0 40 40" class="relative -rotate-90 overflow-visible">
               <circle cx="20" cy="20" r="17" fill="none" stroke="#253440" stroke-width="3.5" />
               <circle
                 id="hud-phase-arc"
@@ -283,15 +413,20 @@ export function mountGameHud(
                 style="transition: stroke 260ms cubic-bezier(0.34, 1.56, 0.64, 1)"
               />
             </svg>
-            <div id="hud-phase-glyph" class="absolute inset-0 flex items-center justify-center"></div>
+            <div id="hud-phase-glyph" class="absolute inset-0 flex items-center justify-center will-change-transform"></div>
           </div>
 
           <div class="flex flex-col">
-            <span id="hud-phase-heading" class="text-[10px] font-semibold tracking-wider text-[#B6A78A] uppercase">
-              ${hud.phaseWarning ? 'Shifting Phase' : 'Open Phase'}
-            </span>
+            <div class="flex items-center justify-between gap-2.5">
+              <span id="hud-phase-heading" class="text-[10px] font-semibold tracking-wider text-[#B6A78A] uppercase">
+                ${hud.phaseWarning ? 'Shifting Phase' : 'Open Phase'}
+              </span>
+              <div id="hud-phase-cycle-pips" class="flex items-center gap-1" aria-hidden="true">
+                ${cyclePipsHtml}
+              </div>
+            </div>
             <div class="flex items-baseline gap-2">
-              <span id="hud-phase-name" class="font-mono-tabular text-base font-bold leading-tight tracking-wide" style="color: ${activePal.bright}">
+              <span id="hud-phase-name" class="font-mono-tabular text-base font-bold leading-tight tracking-wide transition-colors duration-200" style="color: ${activePal.bright}">
                 ${activePal.name}
               </span>
               <span id="hud-phase-next" class="text-[11px] text-[#97A9B5] whitespace-nowrap">
@@ -404,12 +539,27 @@ export function mountGameHud(
   const pauseBtn = container.querySelector('#hud-pause-btn');
   const ventFill = container.querySelector('#hud-vent-fill');
 
+  const phaseSparks = Array.from({ length: HUD_PHASE_SPARK_COUNT }).map((_, i) =>
+    container.querySelector(`#hud-phase-spark-${i}`)
+  );
+  const phaseCyclePips = Array.from(
+    container.querySelectorAll('#hud-phase-cycle-pips [data-phase]')
+  );
+
   const liveRefs = {
     heatFill,
     ghostHeat,
     heatValue,
     phaseArc,
     phaseRingWrap,
+    phaseFx: {
+      dial: phaseDial,
+      pulseRing: container.querySelector('#hud-phase-pulse-ring'),
+      pulseHalo: container.querySelector('#hud-phase-pulse-halo'),
+      glyph: phaseGlyph,
+      sparks: phaseSparks,
+      cyclePips: phaseCyclePips,
+    },
     ventFill,
     timer,
     coolDown: {

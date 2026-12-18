@@ -2,6 +2,7 @@ import { renderCandidateLandingOverlay } from './components/CandidateLandingOver
 import {
   applyCoolDownHudDom,
   applyHeatVentPulseDom,
+  applyPhaseShiftHudDom,
   formatTime,
   mountGameHud,
 } from './components/GameHud.js';
@@ -27,7 +28,12 @@ import {
   computeHeatVentPulseMetrics,
 } from './game/coolingRate.js';
 import { createCursorState, resolveCursorPhase, stepCursorState } from './game/cursorState.js';
-import { createPhaseRingSpring, stepPhaseRingSpring } from './game/hudSpring.js';
+import {
+  createPhaseRingSpring,
+  createPhaseShiftEffects,
+  stepPhaseRingSpring,
+  stepPhaseShiftEffects,
+} from './game/hudSpring.js';
 import { LEVELS } from './game/levels.js';
 import { ParticlePool } from './game/particles.js';
 import {
@@ -124,6 +130,7 @@ export function initApp() {
   const sound = new SoundEngine();
   let viewport = computeViewportTransform(WORLD_WIDTH, WORLD_HEIGHT);
   let phaseSpring = createPhaseRingSpring(1);
+  let phaseShiftFx = createPhaseShiftEffects(LEVELS[initialStage].startingPhase);
   let lastDiscreteKey = '';
   let lastHeatPct = -1;
   let lastGhostPct = -1;
@@ -248,6 +255,7 @@ export function initApp() {
     selectedStage = clamped;
     sim = createSimulationState(LEVELS[clamped]);
     phaseSpring = createPhaseRingSpring(1);
+    phaseShiftFx = createPhaseShiftEffects(sim.activePhase);
     particles.clear();
     sound.silenceLoops();
     clearHeldInputs();
@@ -680,6 +688,15 @@ export function initApp() {
     if (refs.phaseRingWrap) {
       refs.phaseRingWrap.style.transform = `scale(${ringOut.scale.toFixed(4)})`;
     }
+
+    const phaseFxOut = stepPhaseShiftEffects(
+      phaseShiftFx,
+      sim.activePhase,
+      dt,
+      sim.phaseWarning,
+      Boolean(reducedMotionQuery?.matches)
+    );
+    applyPhaseShiftHudDom(refs.phaseFx, phaseFxOut, sim.phaseWarning);
 
     const ready = Math.max(
       0,
