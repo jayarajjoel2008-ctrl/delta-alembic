@@ -3,7 +3,7 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH
 } from "./types.js";
-const POOL_SIZE = 420;
+const POOL_SIZE = 480;
 const ELIXIR_BURST_SLOTS = 4;
 const ELIXIR_BURST_MAX_RADIUS = 74;
 const PHASE_RIPPLE_SLOTS = 3;
@@ -458,6 +458,13 @@ class ParticlePool {
         p.vy -= 36 * dt;
         p.vx *= 0.93;
         p.size += 10 * dt;
+      } else if (p.kind === "smoke") {
+        p.vy -= 26 * dt;
+        p.vx *= 0.95;
+        p.size += 18 * dt;
+        p.alpha = Math.min(0.45, Math.sin(ratio * Math.PI) * 0.42);
+      } else if (p.kind === "droplet") {
+        p.vy += 640 * dt;
       } else if (p.kind === "elixir") {
         p.vy -= 42 * dt;
         p.vx *= 0.95;

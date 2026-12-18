@@ -21,6 +21,16 @@ const VENT_HEAT_REDUCTION = 26;
 const STEAM_JET_HEAT_RATE = 56;
 const PASSIVE_COOL_RATE = 13;
 const CASCADE_COOL_RATE = 46;
+const MAX_PHYSICS_SUBSTEP = 1 / 120;
+const PHASE_TRANSITION_DURATION = 0.38;
+function computePhysicsSubsteps(rawDt) {
+  const clampedDt = Math.min(Math.max(rawDt, 0), 0.05);
+  if (clampedDt <= 0) {
+    return { clampedDt: 0, steps: 1, stepDt: 0 };
+  }
+  const steps = Math.max(1, Math.min(6, Math.ceil(clampedDt / MAX_PHYSICS_SUBSTEP)));
+  return { clampedDt, steps, stepDt: clampedDt / steps };
+}
 function getNextPhase(current) {
   const idx = PHASE_ORDER.indexOf(current);
   return PHASE_ORDER[(idx + 1) % PHASE_ORDER.length];
@@ -99,6 +109,7 @@ function createSimulationState(level) {
     scaleX: 1,
     scaleY: 1,
     stridePhase: 0,
+    landingImpact: 0,
     aimX: level.spawn.x + 90,
     aimY: level.spawn.y + 12,
     usingMouseAim: false
@@ -160,7 +171,13 @@ function createSimulationState(level) {
     shakeTrauma: 0,
     waterTime: 0,
     stepDistAccum: 0,
-    insideOpenBarrierIds: []
+    insideOpenBarrierIds: [],
+    phaseTransition: {
+      fromPhase: level.startingPhase,
+      toPhase: level.startingPhase,
+      progress: 1
+    },
+    waterRipples: []
   };
 }
 function createIdleInput() {
@@ -199,15 +216,60 @@ function findCondenseTarget(player, alembics, input) {
   }
   return bestNode;
 }
+function pushWaterRipple(sim, x, strength = 1) {
+  if (!Array.isArray(sim.waterRipples)) return;
+  sim.waterRipples.push({
+    x,
+    age: 0,
+    maxAge: 0.95,
+    strength: Math.max(0.3, Math.min(1.6, strength))
+  });
+  if (sim.waterRipples.length > 14) {
+    sim.waterRipples.shift();
+  }
+}
+function updateWaterRipples(sim, dt) {
+  if (!Array.isArray(sim.waterRipples) || sim.waterRipples.length === 0) return;
+  let writeIdx = 0;
+  for (let i = 0; i < sim.waterRipples.length; i++) {
+    const ripple = sim.waterRipples[i];
+    ripple.age += dt;
+    if (ripple.age < ripple.maxAge) {
+      sim.waterRipples[writeIdx++] = ripple;
+    }
+  }
+  sim.waterRipples.length = writeIdx;
+}
 function stepSimulation(sim, input, rawDt, ambientOnly = false) {
-  const dt = Math.min(Math.max(rawDt, 0), 0.05);
+  const { steps, stepDt } = computePhysicsSubsteps(rawDt);
   const events = [];
+  for (let s = 0; s < steps; s++) {
+    const subInput = s === 0
+      ? input
+      : {
+          ...input,
+          jumpJustPressed: false,
+          ventJustPressed: false
+        };
+    stepSimulationSubstep(sim, subInput, stepDt, ambientOnly, events);
+  }
+  return events;
+}
+function stepSimulationSubstep(sim, input, dt, ambientOnly, events) {
   sim.waterTime += dt;
   sim.shakeTrauma = Math.max(0, sim.shakeTrauma - dt * 1.85);
+  updateWaterRipples(sim, dt);
+  if (sim.phaseTransition && sim.phaseTransition.progress < 1) {
+    sim.phaseTransition.progress = Math.min(
+      1,
+      sim.phaseTransition.progress + dt / PHASE_TRANSITION_DURATION
+    );
+  }
   const player = sim.player;
   const damp = 1 - Math.exp(-16 * dt);
   player.scaleX += (1 - player.scaleX) * damp;
   player.scaleY += (1 - player.scaleY) * damp;
+  player.landingImpact = Math.max(0, (player.landingImpact ?? 0) - dt * 4.5);
   player.hitFlashTimer = Math.max(0, player.hitFlashTimer - dt);
   player.ventFlashTimer = Math.max(0, player.ventFlashTimer - dt);
   for (const node of sim.alembics) {
@@ -222,7 +284,7 @@ function stepSimulation(sim, input, rawDt, ambientOnly = false) {
     advancePhases(sim, dt * 0.55, events, true);
     updateMovingPlatforms(sim, sim.waterTime * 0.7);
     applyGravityAndPlatforms(sim, dt, false, events);
-    return [];
+    return;
   }
   if (sim.outcome !== "none") {
     if (sim.outcomeDelayTimer > 0) {
@@ -231,11 +293,11 @@ function stepSimulation(sim, input, rawDt, ambientOnly = false) {
         sim.outcomeCommitted = true;
       }
     }
-    return events;
+    return;
   }
   if (sim.hitstopTimer > 0) {
     sim.hitstopTimer = Math.max(0, sim.hitstopTimer - dt);
-    return events;
+    return;
   }
   sim.elapsed += dt;
   player.invulnTimer = Math.max(0, player.invulnTimer - dt);
@@ -383,11 +445,12 @@ function stepSimulation(sim, input, rawDt, ambientOnly = false) {
     sim.shakeTrauma = 1;
     player.hitFlashTimer = 0.35;
     events.push({ kind: "overheat", x: player.x + player.w / 2, y: player.y + player.h / 2 });
-    return events;
+    return;
   }
   applyGravityAndPlatforms(sim, dt, true, events);
   updateFloodgates(sim, dt, events);
   if (player.y + player.h > sim.currentWaterY + 10 && sim.outcome === "none") {
+    pushWaterRipple(sim, player.x + player.w / 2, 1.4);
     damagePlayer(sim, 1, 12, 0, -240, events, true);
   }
   if (player.grounded && Math.abs(player.vx) > 25) {
@@ -401,7 +464,6 @@ function stepSimulation(sim, input, rawDt, ambientOnly = false) {
   } else {
     sim.stepDistAccum = 0;
   }
-  return events;
 }
 function updateSiltTide(sim) {
   const amp = sim.level.siltTideAmplitude ?? 0;
@@ -465,9 +527,15 @@ function advancePhases(sim, dt, events, silent) {
   }
   if (sim.phaseTimer >= sim.level.phaseDuration) {
     sim.phaseTimer -= sim.level.phaseDuration;
+    const prevPhase = sim.activePhase;
     sim.activePhase = sim.nextPhase;
     sim.nextPhase = getNextPhase(sim.activePhase);
     sim.phaseWarning = false;
+    sim.phaseTransition = {
+      fromPhase: prevPhase,
+      toPhase: sim.activePhase,
+      progress: 0
+    };
     if (!silent) {
       events.push({
         kind: "phase_switch",
@@ -558,6 +626,7 @@ function applyGravityAndPlatforms(sim, dt, checkBarriers, events) {
       if (!wasGrounded && player.vy > 180) {
         player.scaleX = 1.2;
         player.scaleY = 0.8;
+        player.landingImpact = Math.min(1, player.vy / MAX_FALL_SPEED);
         events.push({ kind: "land", x: player.x + player.w / 2, y: plat.y });
       }
       player.vy = 0;
@@ -580,6 +649,7 @@ function applyGravityAndPlatforms(sim, dt, checkBarriers, events) {
       if (!wasGrounded && player.vy > 180) {
         player.scaleX = 1.18;
         player.scaleY = 0.82;
+        player.landingImpact = Math.min(1, player.vy / MAX_FALL_SPEED);
         events.push({ kind: "land", x: player.x + player.w / 2, y: mp.y });
       }
       player.vy = 0;
@@ -736,8 +806,10 @@ export {
   JUMP_BUFFER_TIME,
   JUMP_VELOCITY,
   MAX_FALL_SPEED,
+  MAX_PHYSICS_SUBSTEP,
   MAX_RUN_SPEED,
   PASSIVE_COOL_RATE,
+  PHASE_TRANSITION_DURATION,
   PLAYER_HEIGHT,
   PLAYER_WIDTH,
   STEAM_JET_HEAT_RATE,
@@ -745,12 +817,14 @@ export {
   VENT_HEAT_REDUCTION,
   buildHudSnapshot,
   buildRunSummary,
+  computePhysicsSubsteps,
   createIdleInput,
   createSimulationState,
   getFloodgateActiveHitbox,
   getNextPhase,
   getSteamVentHitbox,
   isBarrierOpen,
+  pushWaterRipple,
   rectsOverlap,
   stepSimulation
 };

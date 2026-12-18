@@ -4,11 +4,13 @@ import { LEVELS } from "./levels.js";
 import {
   buildHudSnapshot,
   CASCADE_COOL_RATE,
+  computePhysicsSubsteps,
   createIdleInput,
   createSimulationState,
   getFloodgateActiveHitbox,
   getSteamVentHitbox,
   isBarrierOpen,
+  MAX_FALL_SPEED,
   PASSIVE_COOL_RATE,
   stepSimulation,
   VENT_HEAT_REDUCTION
@@ -21,9 +23,11 @@ import { computeCoolingRateMetrics, computeHeatVentPulseMetrics } from "./coolin
 import {
   HEAT_FOG_THRESHOLD,
   computeBarrierVignetteMetrics,
+  computeEntityGroundShadow,
   computeHeatFogOfWar,
   computePhaseSwitchEnergy,
-  computePhaseSwitchShake
+  computePhaseSwitchShake,
+  computeSmoothPhaseColor
 } from "./renderer.js";
 import { createCursorState, resolveCursorPhase, stepCursorState } from "./cursorState.js";
 import { createPhaseRingSpring, stepPhaseRingSpring } from "./hudSpring.js";
@@ -1157,4 +1161,65 @@ test("fog-of-war activates strictly above 70% heat, tightens visibility as heat 
   sim.waterTime = 1.4;
   const rmB = computeHeatFogOfWar(sim, false, true);
   assert.equal(rmA.clearRadius, rmB.clearRadius);
+});
+
+test("real-time sub-stepped physics prevents high-velocity tunneling on thin platforms", () => {
+  const plan = computePhysicsSubsteps(0.05);
+  assert.ok(plan.steps >= 6, "50ms frame spike must subdivide into crisp <=120Hz substeps");
+  assert.ok(plan.stepDt <= 1 / 120 + 1e-9);
+
+  const sim = createSimulationState(LEVELS[0]);
+  const plat = LEVELS[0].platforms.find((p) => p.oneWay) ?? LEVELS[0].platforms[0];
+  sim.player.x = plat.x + plat.w / 2 - sim.player.w / 2;
+  sim.player.y = plat.y - sim.player.h - 14;
+  sim.player.vy = MAX_FALL_SPEED;
+  sim.player.grounded = false;
+
+  const events = stepSimulation(sim, createIdleInput(), 0.05, false);
+  assert.equal(sim.player.grounded, true, "fast falling player should land cleanly on thin platform without tunneling");
+  assert.equal(sim.player.y + sim.player.h, plat.y);
+  assert.ok(events.some((e) => e.kind === "land"), "landing event fires immediately on impact frame");
+});
+
+test("3D dynamic ground shadow scales with elevation and smooth phase transitions interpolate colors", () => {
+  const sim = createSimulationState(LEVELS[0]);
+  const plat = LEVELS[0].platforms[0];
+  const groundedShadow = computeEntityGroundShadow(
+    plat.x + 20,
+    sim.player.w,
+    plat.y,
+    sim.level,
+    sim.movingPlatforms,
+    sim.currentWaterY
+  );
+  const highShadow = computeEntityGroundShadow(
+    plat.x + 20,
+    sim.player.w,
+    plat.y - 120,
+    sim.level,
+    sim.movingPlatforms,
+    sim.currentWaterY
+  );
+  assert.equal(groundedShadow.active, true);
+  assert.equal(groundedShadow.surfaceY, plat.y);
+  assert.ok(groundedShadow.alpha > highShadow.alpha, "shadow softens as player rises higher");
+  assert.ok(groundedShadow.radiusX > highShadow.radiusX, "shadow tightens as player rises higher");
+
+  sim.phaseTransition = { fromPhase: "cyan", toPhase: "amber", progress: 0.5 };
+  const midColor = computeSmoothPhaseColor(sim);
+  sim.phaseTransition = { fromPhase: "cyan", toPhase: "amber", progress: 1 };
+  const endColor = computeSmoothPhaseColor(sim);
+  assert.notEqual(midColor.fill, endColor.fill, "mid-transition color smoothly interpolates toward target phase");
+});
+
+test("particle pool supports rising expanding smoke plumes for steam and thermal effects", () => {
+  const pool = new ParticlePool();
+  pool.spawn("smoke", 200, 300, 0, -20, 0.8, 6, "rgba(220, 220, 220, 0.35)");
+  const smoke = pool.slots[0];
+  const initialY = smoke.y;
+  const initialSize = smoke.size;
+  pool.update(0.2);
+  assert.equal(smoke.active, true);
+  assert.ok(smoke.y < initialY, "smoke plume rises upward");
+  assert.ok(smoke.size > initialSize, "smoke plume expands naturally as it disperses");
 });
