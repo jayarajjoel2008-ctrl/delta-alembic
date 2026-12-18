@@ -177,7 +177,9 @@ function createSimulationState(level) {
       toPhase: level.startingPhase,
       progress: 1
     },
-    waterRipples: []
+    waterRipples: [],
+    splitTimes: [],
+    splitNodes: []
   };
 }
 function createIdleInput() {
@@ -399,6 +401,16 @@ function stepSimulationSubstep(sim, input, dt, ambientOnly, events) {
       targetNode.activeCondense = false;
       targetNode.isolateFlash = 1;
       sim.isolatedCount += 1;
+      if (Array.isArray(sim.splitTimes)) {
+        sim.splitTimes.push(sim.elapsed);
+      }
+      if (Array.isArray(sim.splitNodes)) {
+        sim.splitNodes.push({
+          id: targetNode.id,
+          label: targetNode.label,
+          phase: targetNode.phase
+        });
+      }
       player.heat = Math.max(0, player.heat - 14);
       player.scaleX = 0.9;
       player.scaleY = 1.14;
@@ -769,6 +781,8 @@ function buildHudSnapshot(sim) {
     condenseHeld: sim.player.condensing,
     inCooling: sim.player.inCoolingCascade,
     inSteamJet: sim.player.inSteamJet,
+    splitTimes: Array.isArray(sim.splitTimes) ? sim.splitTimes.slice() : [],
+    splitNodes: Array.isArray(sim.splitNodes) ? sim.splitNodes.slice() : [],
     isolatedPhases: sim.alembics.map((a) => ({
       id: a.id,
       phase: a.phase,
@@ -791,7 +805,9 @@ function buildRunSummary(sim, bestTime) {
     integrity: sim.player.integrity,
     maxIntegrity: sim.player.maxIntegrity,
     peakHeat: sim.player.peakHeat,
-    bestTime
+    bestTime,
+    splitTimes: Array.isArray(sim.splitTimes) ? sim.splitTimes.slice() : [],
+    splitNodes: Array.isArray(sim.splitNodes) ? sim.splitNodes.slice() : []
   };
 }
 export {

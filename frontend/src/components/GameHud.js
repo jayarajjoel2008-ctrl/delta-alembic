@@ -3,6 +3,7 @@ import {
   computeHeatVentPulseMetrics,
 } from '../game/coolingRate.js';
 import { HUD_PHASE_SPARK_COUNT } from '../game/hudSpring.js';
+import { computeLiveSplitHudMetrics } from '../game/splits.js';
 import { PHASE_ORDER, PHASE_PALETTE } from '../game/types.js';
 import { escapeHtml, renderPhaseGlyphSvg } from './dom.js';
 
@@ -209,6 +210,58 @@ export function applyPhaseShiftHudDom(refs, fxOut, phaseWarning = false) {
         : 'scale(0.85)';
       pip.style.boxShadow = isCurrent ? `0 0 6px ${pPal.bright}` : 'none';
       pip.style.opacity = isCurrent ? '1' : '0.52';
+    }
+  }
+}
+
+const SPLIT_TONE_COLORS = {
+  gold: '#F4D078',
+  ahead: '#7CEBFA',
+  behind: '#FF9C8E',
+  neutral: '#C8D3DA',
+};
+
+/**
+ * Updates the compact live split-pace strip beneath the timer card at 60Hz.
+ */
+export function applySplitHudDom(refs, m) {
+  if (!refs || !m) return;
+  if (refs.heading && refs.heading.textContent !== m.splitHeading) {
+    refs.heading.textContent = m.splitHeading;
+  }
+  if (refs.clock && refs.clock.textContent !== m.segmentClock) {
+    refs.clock.textContent = m.segmentClock;
+  }
+  if (refs.pb) {
+    if (refs.pb.textContent !== m.pbLabel) {
+      refs.pb.textContent = m.pbLabel;
+    }
+    const c = SPLIT_TONE_COLORS[m.pbTone] ?? SPLIT_TONE_COLORS.neutral;
+    if (refs.pb.style.color !== c) {
+      refs.pb.style.color = c;
+    }
+  }
+  if (refs.gold) {
+    if (refs.gold.textContent !== m.goldLabel) {
+      refs.gold.textContent = m.goldLabel;
+    }
+    const c = SPLIT_TONE_COLORS[m.goldTone] ?? SPLIT_TONE_COLORS.neutral;
+    if (refs.gold.style.color !== c) {
+      refs.gold.style.color = c;
+    }
+  }
+  if (refs.wrap) {
+    const toneStr = m.goldTone === 'gold' ? 'gold' : m.pbTone;
+    if (refs.wrap.dataset.paceTone !== toneStr) {
+      refs.wrap.dataset.paceTone = toneStr;
+      refs.wrap.style.borderColor =
+        toneStr === 'gold'
+          ? 'rgba(244, 208, 120, 0.72)'
+          : toneStr === 'ahead'
+            ? 'rgba(124, 235, 250, 0.58)'
+            : toneStr === 'behind'
+              ? 'rgba(255, 156, 142, 0.5)'
+              : '#4A5965';
     }
   }
 }
@@ -436,57 +489,83 @@ export function mountGameHud(
           </div>
         </div>
 
-        <div
-          class="flex items-center gap-3 px-3.5 py-2 rounded-md border border-[#5D523E]"
-          style="background-color: rgba(13, 21, 28, 0.88); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42)"
-        >
-          <div class="flex flex-col items-end">
-            <span id="hud-stage-label" class="text-[10px] font-semibold tracking-wider text-[#B6A78A] uppercase whitespace-nowrap"></span>
-            <div class="flex items-baseline gap-2">
-              <span id="hud-difficulty-label" class="text-[10px] font-semibold uppercase tracking-wider"></span>
-              <span id="hud-timer" class="font-mono-tabular text-lg font-semibold leading-tight text-[#F4EBD9]">
-                ${formatTime(hud.elapsed)}
-              </span>
+        <div class="flex flex-col items-end gap-1.5">
+          <div
+            class="flex items-center gap-3 px-3.5 py-2 rounded-md border border-[#5D523E]"
+            style="background-color: rgba(13, 21, 28, 0.88); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42)"
+          >
+            <div class="flex flex-col items-end">
+              <span id="hud-stage-label" class="text-[10px] font-semibold tracking-wider text-[#B6A78A] uppercase whitespace-nowrap"></span>
+              <div class="flex items-baseline gap-2">
+                <span id="hud-difficulty-label" class="text-[10px] font-semibold uppercase tracking-wider"></span>
+                <span id="hud-timer" class="font-mono-tabular text-lg font-semibold leading-tight text-[#F4EBD9]">
+                  ${formatTime(hud.elapsed)}
+                </span>
+              </div>
+            </div>
+
+            <div class="h-8 w-px bg-[#33434E]" aria-hidden="true"></div>
+
+            <div class="flex items-center gap-1.5 pointer-events-auto">
+              <button
+                type="button"
+                id="hud-mute-btn"
+                tabindex="-1"
+                class="w-8 h-8 flex items-center justify-center rounded border border-[#495B68] bg-[#182530] hover:bg-[#243644] text-[#E6DEC8] transition-colors cursor-pointer"
+              ></button>
+
+              <button
+                type="button"
+                id="hud-restart-btn"
+                tabindex="-1"
+                aria-label="Restart stage (R)"
+                title="Restart [R]"
+                class="w-8 h-8 flex items-center justify-center rounded border border-[#495B68] bg-[#182530] hover:bg-[#243644] text-[#E6DEC8] transition-colors cursor-pointer"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                  <path d="M3 3v5h5" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                id="hud-pause-btn"
+                tabindex="-1"
+                aria-label="Pause game (P)"
+                title="Pause [P]"
+                class="w-8 h-8 flex items-center justify-center rounded border border-[#495B68] bg-[#182530] hover:bg-[#243644] text-[#E6DEC8] transition-colors cursor-pointer"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <line x1="8" y1="5" x2="8" y2="19" />
+                  <line x1="16" y1="5" x2="16" y2="19" />
+                </svg>
+              </button>
             </div>
           </div>
 
-          <div class="h-8 w-px bg-[#33434E]" aria-hidden="true"></div>
-
-          <div class="flex items-center gap-1.5 pointer-events-auto">
-            <button
-              type="button"
-              id="hud-mute-btn"
-              tabindex="-1"
-              class="w-8 h-8 flex items-center justify-center rounded border border-[#495B68] bg-[#182530] hover:bg-[#243644] text-[#E6DEC8] transition-colors cursor-pointer"
-            ></button>
-
-            <button
-              type="button"
-              id="hud-restart-btn"
-              tabindex="-1"
-              aria-label="Restart stage (R)"
-              title="Restart [R]"
-              class="w-8 h-8 flex items-center justify-center rounded border border-[#495B68] bg-[#182530] hover:bg-[#243644] text-[#E6DEC8] transition-colors cursor-pointer"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                <path d="M3 3v5h5" />
-              </svg>
-            </button>
-
-            <button
-              type="button"
-              id="hud-pause-btn"
-              tabindex="-1"
-              aria-label="Pause game (P)"
-              title="Pause [P]"
-              class="w-8 h-8 flex items-center justify-center rounded border border-[#495B68] bg-[#182530] hover:bg-[#243644] text-[#E6DEC8] transition-colors cursor-pointer"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                <line x1="8" y1="5" x2="8" y2="19" />
-                <line x1="16" y1="5" x2="16" y2="19" />
-              </svg>
-            </button>
+          <div
+            id="hud-split-pace"
+            data-testid="hud-split-pace"
+            data-pace-tone="neutral"
+            class="flex items-center gap-2.5 px-2.5 py-1 rounded border transition-colors duration-200"
+            style="background-color: rgba(13, 21, 28, 0.84); border-color: #4A5965; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35)"
+          >
+            <div class="flex items-center gap-1.5">
+              <span id="hud-split-heading" class="text-[10px] font-semibold uppercase tracking-wider text-[#B6A78A]">
+                ${escapeHtml(computeLiveSplitHudMetrics({ elapsed: hud.elapsed, splitTimes: hud.splitTimes, totalAlembics: hud.totalAlembics }).splitHeading)}
+              </span>
+              <span id="hud-split-clock" class="font-mono-tabular text-[11px] font-semibold text-[#F4EBD9]">
+                ${escapeHtml(computeLiveSplitHudMetrics({ elapsed: hud.elapsed, splitTimes: hud.splitTimes, totalAlembics: hud.totalAlembics }).segmentClock)}
+              </span>
+            </div>
+            <div class="h-3 w-px bg-[#2C3C47]" aria-hidden="true"></div>
+            <span id="hud-split-pb" data-testid="hud-split-pb" class="font-mono-tabular text-[10px] font-semibold text-[#C8D3DA]">
+              PB —
+            </span>
+            <span id="hud-split-gold" data-testid="hud-split-gold" class="font-mono-tabular text-[10px] font-semibold text-[#C8D3DA]">
+              Gold —
+            </span>
           </div>
         </div>
       </div>
@@ -562,6 +641,13 @@ export function mountGameHud(
     },
     ventFill,
     timer,
+    splits: {
+      wrap: container.querySelector('#hud-split-pace'),
+      heading: container.querySelector('#hud-split-heading'),
+      clock: container.querySelector('#hud-split-clock'),
+      pb: container.querySelector('#hud-split-pb'),
+      gold: container.querySelector('#hud-split-gold'),
+    },
     coolDown: {
       wrap: container.querySelector('#hud-cooldown-wrap'),
       pulse: container.querySelector('#hud-cooldown-pulse'),

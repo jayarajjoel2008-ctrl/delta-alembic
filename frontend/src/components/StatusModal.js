@@ -1,5 +1,7 @@
 import { LEVELS } from '../game/levels.js';
 import { calculateRunScore, formatScore, getScoreGrade } from '../game/scoring.js';
+import { formatSplitClock, formatSplitDelta } from '../game/splits.js';
+import { PHASE_PALETTE } from '../game/types.js';
 import { formatTime } from './GameHud.js';
 import { escapeHtml } from './dom.js';
 
@@ -78,6 +80,73 @@ export function renderStatusModal(
         </div>`
       : '';
 
+  const splitComp = !isPaused ? summary?.splitComparison : null;
+  const splitRowsHtml = splitComp?.rows?.length
+    ? `<div class="mt-4 rounded-md border border-[#2A3B47] bg-[#0F1921] p-3" data-testid="split-comparison-table">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-[#B6A78A]">Split Pace Comparison</span>
+          <div class="flex items-center gap-1.5">
+            ${
+              splitComp.goldCount > 0
+                ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#3B2E12] text-[#F4D078] border border-[#7B6124]">${splitComp.goldCount} GOLD</span>`
+                : ''
+            }
+            ${
+              splitComp.isNewPb && isVictory
+                ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#113640] text-[#7CEBFA] border border-[#2A7282]">NEW PB</span>'
+                : ''
+            }
+          </div>
+        </div>
+        <div class="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 gap-y-1.5 items-center text-[11px]">
+          <span class="text-[9px] font-semibold uppercase tracking-wider text-[#728592]">Split</span>
+          <span class="text-[9px] font-semibold uppercase tracking-wider text-[#728592] text-right">Time</span>
+          <span class="text-[9px] font-semibold uppercase tracking-wider text-[#728592] text-right">vs PB</span>
+          <span class="text-[9px] font-semibold uppercase tracking-wider text-[#728592] text-right">vs Gold</span>
+          ${splitComp.rows
+            .map((row) => {
+              const pPal = row.phase ? PHASE_PALETTE[row.phase] : null;
+              const dotHtml = pPal
+                ? `<span class="inline-block w-2 h-2 rounded-full shrink-0" style="background-color: ${pPal.bright}"></span>`
+                : '<span class="inline-block w-2 h-2 rounded-full shrink-0 bg-[#4E616E]"></span>';
+              const timeStr = row.completed ? formatSplitClock(row.cumulative) : '—';
+              const pbStr = !row.completed
+                ? '—'
+                : row.pbDelta !== null
+                  ? formatSplitDelta(row.pbDelta)
+                  : 'PB Base';
+              const pbColor = !row.completed
+                ? '#5F717D'
+                : row.pbDelta === null
+                  ? '#97AAB6'
+                  : row.isAheadOfPb
+                    ? '#7CEBFA'
+                    : '#FF9C8E';
+              const goldStr = !row.completed
+                ? '—'
+                : row.goldDelta !== null
+                  ? `${row.beatExistingGold ? '★ ' : ''}${formatSplitDelta(row.goldDelta)}`
+                  : '★ Gold';
+              const goldColor = !row.completed
+                ? '#5F717D'
+                : row.beatExistingGold || row.goldDelta === null
+                  ? '#F4D078'
+                  : '#97AAB6';
+              return `
+                <div class="flex items-center gap-1.5 min-w-0">
+                  ${dotHtml}
+                  <span class="truncate text-[#DFD5C0] font-medium">${escapeHtml(row.label)}</span>
+                </div>
+                <span class="font-mono-tabular text-right text-[#F4EBD9]">${escapeHtml(timeStr)}</span>
+                <span class="font-mono-tabular text-right font-semibold" style="color: ${pbColor}">${escapeHtml(pbStr)}</span>
+                <span class="font-mono-tabular text-right font-semibold" style="color: ${goldColor}">${escapeHtml(goldStr)}</span>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>`
+    : '';
+
   const primaryButtons = [
     isPaused
       ? `<button type="button" data-modal-resume="true" class="w-full py-3 px-5 rounded-md font-bold text-sm text-[#101820] bg-[#DEB972] hover:bg-[#ECCB88] transition-colors cursor-pointer whitespace-nowrap">Resume</button>`
@@ -104,7 +173,7 @@ export function renderStatusModal(
       aria-labelledby="status-modal-title"
     >
       <div
-        class="w-full max-w-md rounded-lg border border-[#8E7447] p-6 sm:p-7 animate-modal-enter"
+        class="w-full ${splitRowsHtml ? 'max-w-lg' : 'max-w-md'} rounded-lg border border-[#8E7447] p-6 sm:p-7 animate-modal-enter"
         style="background-color: #131E27; box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65)"
       >
         <div class="flex flex-col items-center text-center">
@@ -117,6 +186,7 @@ export function renderStatusModal(
         </div>
 
         ${statsHtml}
+        ${splitRowsHtml}
 
         <div class="mt-6 flex flex-col gap-2.5">
           ${primaryButtons}

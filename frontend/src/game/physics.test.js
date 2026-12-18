@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { LEVELS } from "./levels.js";
 import {
   buildHudSnapshot,
+  buildRunSummary,
   CASCADE_COOL_RATE,
   computePhysicsSubsteps,
   createIdleInput,
@@ -51,6 +52,16 @@ import {
   sanitizeAvatar
 } from "./avatars.js";
 import { calculateRunScore, formatScore, getScoreGrade, getTotalScore } from "./scoring.js";
+import {
+  commitRunSplits,
+  computeLiveSplitHudMetrics,
+  createEmptySplitStore,
+  evaluateSplitComparison,
+  formatSplitDelta,
+  getStageSplitRecord,
+  loadSplitStore,
+  saveSplitStore
+} from "./splits.js";
 import {
   loadCandidateProfile,
   saveCandidateProfile,
@@ -1330,4 +1341,74 @@ test("lingering player ghost trail silhouettes spawn, tint, fade smoothly, and e
     }
     assert.ok(pool.phaseGhostSlots.every((g) => !g.active), `all ${phase} ghost silhouettes expire cleanly`);
   }
+});
+
+test("split-time comparison tracks isolation splits, gold segment deltas, PB pacing deltas, and live HUD metrics", () => {
+  // 1. Physics simulation records splitTimes & splitNodes when an elixir is isolated
+  const sim = createSimulationState(LEVELS[0]);
+  const node = sim.alembics[0];
+  sim.activePhase = node.phase;
+  sim.player.x = node.x;
+  sim.player.y = node.baseY - sim.player.h;
+  node.purity = 98;
+  const input = { ...createIdleInput(), condenseHeld: true };
+  stepSimulation(sim, input, 0.05, false);
+  stepSimulation(sim, input, 0.05, false);
+  assert.equal(sim.splitTimes.length, 1, "isolating an alembic records split timestamp");
+  assert.equal(sim.splitNodes[0].phase, node.phase);
+  const summarySnap = buildRunSummary(sim, null);
+  assert.equal(summarySnap.splitTimes.length, 1);
+
+  // 2. Store persistence & baseline comparison across multiple runs
+  let store = createEmptySplitStore();
+  // First victory sets PB splits [5.0, 12.0, 20.0] and Gold segments [5.0, 7.0, 8.0]
+  store = commitRunSplits(store, 0, [5.0, 12.0, 20.0], true);
+  const baseRec = getStageSplitRecord(store, 0);
+  assert.deepEqual(baseRec.pbSplits, [5.0, 12.0, 20.0]);
+  assert.deepEqual(baseRec.goldSegments, [5.0, 7.0, 8.0]);
+
+  // Second run: split 1 slower (6.0), split 2 faster segment (5.5 => cum 11.5 beats PB & Gold!), split 3 slower (21.0 => not new PB)
+  const comp = evaluateSplitComparison([6.0, 11.5, 21.0], sim.alembics, baseRec, 3);
+  assert.equal(comp.rows.length, 3);
+  assert.equal(comp.rows[0].pbDelta, 1.0);
+  assert.equal(comp.rows[0].beatExistingGold, false);
+  assert.equal(formatSplitDelta(comp.rows[0].pbDelta), "+1.00s");
+
+  assert.ok(Math.abs(comp.rows[1].pbDelta - -0.5) < 1e-6);
+  assert.ok(Math.abs(comp.rows[1].goldDelta - -1.5) < 1e-6);
+  assert.equal(comp.rows[1].beatExistingGold, true, "segment 5.5s < prior 7.0s earns Gold");
+  assert.equal(comp.rows[1].isAheadOfPb, true);
+  assert.equal(comp.goldCount, 1);
+  assert.equal(comp.isNewPb, false);
+
+  // Committing updates goldSegments[1] -> 5.5 while preserving faster PB total 20.0
+  store = commitRunSplits(store, 0, [6.0, 11.5, 21.0], true);
+  const updatedRec = getStageSplitRecord(store, 0);
+  assert.equal(updatedRec.goldSegments[1], 5.5);
+  assert.equal(updatedRec.pbTotalTime, 20.0);
+
+  // 3. Live HUD metrics reflect completed split Gold & PB deltas
+  const live = computeLiveSplitHudMetrics({
+    elapsed: 12.5,
+    splitTimes: [6.0, 11.5],
+    totalAlembics: 3,
+    baselineRecord: baseRec
+  });
+  assert.equal(live.splitHeading, "Split 3/3");
+  assert.equal(live.segmentClock, "0:01.00");
+  assert.equal(live.pbLabel, "PB -0.50s");
+  assert.equal(live.pbTone, "ahead");
+  assert.equal(live.goldLabel, "★ -1.50s");
+  assert.equal(live.goldTone, "gold");
+
+  // 4. LocalStorage round-trip persistence
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, v)
+  };
+  saveSplitStore(mockStorage, store);
+  const restored = loadSplitStore(mockStorage, 10);
+  assert.equal(restored.stages[0].pbTotalTime, 20.0);
+  assert.equal(restored.stages[0].goldSegments[1], 5.5);
 });

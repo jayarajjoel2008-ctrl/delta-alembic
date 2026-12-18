@@ -3,6 +3,7 @@ import {
   applyCoolDownHudDom,
   applyHeatVentPulseDom,
   applyPhaseShiftHudDom,
+  applySplitHudDom,
   formatTime,
   mountGameHud,
 } from './components/GameHud.js';
@@ -56,6 +57,14 @@ import {
 } from './game/progression.js';
 import { calculateRunScore, getTotalScore } from './game/scoring.js';
 import {
+  commitRunSplits,
+  computeLiveSplitHudMetrics,
+  evaluateSplitComparison,
+  getStageSplitRecord,
+  loadSplitStore,
+  saveSplitStore,
+} from './game/splits.js';
+import {
   computeViewportTransform,
   renderScene,
   spawnAmbientParticles,
@@ -105,6 +114,7 @@ export function initApp() {
   const launchParams = getInitialLaunchParams();
   const storage = getSafeStorage();
   let progress = loadProgress(storage, LEVELS.length);
+  let splitStore = loadSplitStore(storage, LEVELS.length);
   let candidateProfile = loadCandidateProfile(storage);
   const highestInitial = getHighestUnlockedStage(progress.clearedStages, LEVELS.length);
   let initialStage = highestInitial;
@@ -736,6 +746,16 @@ export function initApp() {
         reducedMotion: Boolean(reducedMotionQuery?.matches),
       })
     );
+
+    applySplitHudDom(
+      refs.splits,
+      computeLiveSplitHudMetrics({
+        elapsed: sim.elapsed,
+        splitTimes: sim.splitTimes,
+        totalAlembics: sim.totalAlembics,
+        baselineRecord: getStageSplitRecord(splitStore, sim.level.index),
+      })
+    );
   };
 
   const updateCursorFrame = (dt) => {
@@ -848,6 +868,15 @@ export function initApp() {
             typeof prevBest === 'number' && Number.isFinite(prevBest)
               ? Math.min(prevBest, sim.elapsed)
               : sim.elapsed;
+          const priorSplits = getStageSplitRecord(splitStore, sim.level.index);
+          const splitComparison = evaluateSplitComparison(
+            sim.splitTimes,
+            sim.splitNodes,
+            priorSplits,
+            sim.totalAlembics
+          );
+          splitStore = commitRunSplits(splitStore, sim.level.index, sim.splitTimes, true);
+          saveSplitStore(getSafeStorage(), splitStore);
           const baseSummary = buildRunSummary(sim, nextBest);
           const runScore = calculateRunScore(baseSummary);
           const nextProgress = recordStageCleared(
@@ -860,17 +889,26 @@ export function initApp() {
           progress = nextProgress;
           saveProgress(getSafeStorage(), nextProgress);
           void recordBackendStageCleared(sim.level.index, sim.elapsed, runScore);
-          summary = { ...baseSummary, score: runScore };
+          summary = { ...baseSummary, score: runScore, splitComparison };
           syncBodyState('victory');
         } else {
           const prevBest = progress.bestTimes[sim.level.index] ?? null;
+          const priorSplits = getStageSplitRecord(splitStore, sim.level.index);
+          const splitComparison = evaluateSplitComparison(
+            sim.splitTimes,
+            sim.splitNodes,
+            priorSplits,
+            sim.totalAlembics
+          );
+          splitStore = commitRunSplits(splitStore, sim.level.index, sim.splitTimes, false);
+          saveSplitStore(getSafeStorage(), splitStore);
           const baseSummary = buildRunSummary(sim, prevBest);
           const runScore = calculateRunScore(baseSummary);
           const nextProgress = recordAttemptScore(progress, runScore);
           progress = nextProgress;
           saveProgress(getSafeStorage(), nextProgress);
           void recordBackendAttemptScore(runScore);
-          summary = { ...baseSummary, score: runScore };
+          summary = { ...baseSummary, score: runScore, splitComparison };
           syncBodyState('defeat');
         }
       }
