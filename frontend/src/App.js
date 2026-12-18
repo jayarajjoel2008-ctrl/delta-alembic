@@ -619,6 +619,7 @@ export function initApp() {
         const px = ev.playerX ?? sim.player.x + sim.player.w / 2;
         const py = ev.playerY ?? sim.player.y + sim.player.h / 2;
         particles.emitPhaseRipple(px, py, phase, 'phase_switch');
+        particles.emitPhaseGhostTrail(sim.player, phase);
       } else if (ev.kind === 'barrier_pass') {
         const phase = ev.phase ?? sim.activePhase;
         const pal = PHASE_PALETTE[phase];

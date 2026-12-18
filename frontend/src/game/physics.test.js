@@ -25,6 +25,7 @@ import {
   computeBarrierVignetteMetrics,
   computeEntityGroundShadow,
   computeHeatFogOfWar,
+  computePhaseGhostMetrics,
   computePhaseSwitchEnergy,
   computePhaseSwitchShake,
   computeSmoothPhaseColor
@@ -37,7 +38,12 @@ import {
   stepPhaseRingSpring,
   stepPhaseShiftEffects
 } from "./hudSpring.js";
-import { getPurificationPalette, ParticlePool } from "./particles.js";
+import {
+  PHASE_GHOST_DURATION,
+  PHASE_GHOST_SLOTS,
+  ParticlePool,
+  getPurificationPalette
+} from "./particles.js";
 import {
   ANIME_AVATARS,
   renderAnimePresetSvg,
@@ -1280,4 +1286,48 @@ test("HUD phase cycle indicator triggers smooth pulse ring and radial particle s
   assert.equal(rmOut.ringOpacity, 0);
   assert.equal(rmOut.glyphScale, 1);
   assert.ok(rmOut.sparks.every((s) => !s.active));
+});
+
+test("lingering player ghost trail silhouettes spawn, tint, fade smoothly, and expire across red, amber, and cyan phase shifts", () => {
+  const pool = new ParticlePool();
+  const sim = createSimulationState(LEVELS[0]);
+  sim.player.vx = 240;
+
+  for (const phase of ["red", "amber", "cyan"]) {
+    pool.clear();
+    const pal = PHASE_PALETTE[phase];
+    const primary = pool.emitPhaseGhostTrail(sim.player, phase);
+    assert.ok(primary && primary.active);
+
+    const activeAtStart = pool.phaseGhostSlots.filter((g) => g.active);
+    assert.ok(activeAtStart.length >= 3, `expected staggered ghost silhouettes on shift to ${phase}`);
+    assert.equal(pool.phaseGhostSlots.length, PHASE_GHOST_SLOTS);
+
+    const mStart = computePhaseGhostMetrics(primary);
+    assert.equal(mStart.active, true);
+    assert.equal(mStart.phase, phase);
+    assert.equal(mStart.fillColor, pal.fill);
+    assert.equal(mStart.brightColor, pal.bright);
+
+    // Advance motion while follow-on phase window captures additional trail snapshots
+    for (let i = 0; i < 10; i++) {
+      sim.player.x += 4;
+      pool.capturePhaseGhostTrail(sim.player, 1 / 60);
+      pool.update(1 / 60);
+    }
+    const afterMotionCount = pool.phaseGhostSlots.filter((g) => g.active).length;
+    assert.ok(afterMotionCount > 3, "trailing ghost silhouettes capture player motion after phase switch");
+
+    const mMid = computePhaseGhostMetrics(primary);
+    assert.ok(mMid.alpha < mStart.alpha && mMid.alpha > 0.05, "ghost silhouettes fade gradually over time");
+    assert.ok(mMid.scaleExpand > mStart.scaleExpand, "fading ghost silhouettes expand softly");
+
+    // Advance beyond PHASE_GHOST_DURATION so silhouettes linger then vanish cleanly
+    const expireSteps = Math.ceil((PHASE_GHOST_DURATION + 0.25) * 60);
+    for (let i = 0; i < expireSteps; i++) {
+      pool.capturePhaseGhostTrail(sim.player, 1 / 60);
+      pool.update(1 / 60);
+    }
+    assert.ok(pool.phaseGhostSlots.every((g) => !g.active), `all ${phase} ghost silhouettes expire cleanly`);
+  }
 });

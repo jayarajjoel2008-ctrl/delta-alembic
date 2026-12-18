@@ -7,6 +7,10 @@ const POOL_SIZE = 480;
 const ELIXIR_BURST_SLOTS = 4;
 const ELIXIR_BURST_MAX_RADIUS = 74;
 const PHASE_RIPPLE_SLOTS = 3;
+const PHASE_GHOST_SLOTS = 12;
+const PHASE_GHOST_DURATION = 0.78;
+const PHASE_GHOST_WINDOW_DURATION = 0.34;
+const PHASE_GHOST_EMIT_INTERVAL = 0.068;
 const SILT_DRIFT_SLOTS = 64;
 const SILT_DRIFT_COLORS = ["#C4A26B", "#9E7F4F", "#7F9495", "#D6BF93"];
 const PURIFICATION_MAX_RADIUS = Math.hypot(WORLD_WIDTH, WORLD_HEIGHT);
@@ -28,12 +32,15 @@ class ParticlePool {
   purificationPulse;
   elixirBursts;
   phaseRipples;
+  phaseGhostSlots;
+  phaseGhostWindow;
   barrierVignette;
   siltDriftSlots;
   siltDrift;
   cursor = 0;
   burstCursor = 0;
   rippleCursor = 0;
+  phaseGhostCursor = 0;
   siltDriftCursor = 0;
   constructor() {
     this.slots = Array.from({ length: POOL_SIZE }, () => ({
@@ -97,6 +104,31 @@ class ParticlePool {
       glow: defaultPal.glow,
       source: "phase_switch"
     }));
+    this.phaseGhostSlots = Array.from({ length: PHASE_GHOST_SLOTS }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      w: 28,
+      h: 42,
+      facing: 1,
+      scaleX: 1,
+      scaleY: 1,
+      stridePhase: 0,
+      age: 0,
+      maxAge: PHASE_GHOST_DURATION,
+      driftVx: 0,
+      driftVy: -14,
+      alpha: 0,
+      phase: "cyan",
+      color: defaultPal.fill,
+      bright: defaultPal.bright
+    }));
+    this.phaseGhostWindow = {
+      active: false,
+      remaining: 0,
+      accum: 0,
+      phase: "cyan"
+    };
     this.barrierVignette = {
       active: false,
       elapsed: 0,
@@ -160,6 +192,14 @@ class ParticlePool {
       this.phaseRipples[i].radius = 0;
       this.phaseRipples[i].innerRadius = 0;
     }
+    for (let i = 0; i < PHASE_GHOST_SLOTS; i++) {
+      this.phaseGhostSlots[i].active = false;
+      this.phaseGhostSlots[i].age = 0;
+      this.phaseGhostSlots[i].alpha = 0;
+    }
+    this.phaseGhostWindow.active = false;
+    this.phaseGhostWindow.remaining = 0;
+    this.phaseGhostWindow.accum = 0;
     this.barrierVignette.active = false;
     this.barrierVignette.elapsed = 0;
     this.barrierVignette.progress = 0;
@@ -290,6 +330,84 @@ class ParticlePool {
     bv.bright = pal.bright;
     bv.glow = pal.glow;
     return bv;
+  }
+  /**
+   * Captures a lingering phase-tinted player silhouette snapshot into the fixed pool.
+   */
+  spawnPhaseGhostSnapshot(player, phase = "cyan", offsetX = 0, offsetY = 0, maxAge = PHASE_GHOST_DURATION, initialAge = 0) {
+    if (!player) return null;
+    const validPhase = PHASE_PALETTE[phase] ? phase : "cyan";
+    const pal = PHASE_PALETTE[validPhase];
+    const slot = this.phaseGhostSlots[this.phaseGhostCursor];
+    this.phaseGhostCursor = (this.phaseGhostCursor + 1) % PHASE_GHOST_SLOTS;
+    slot.active = true;
+    slot.x = player.x + offsetX;
+    slot.y = player.y + offsetY;
+    slot.w = player.w ?? 28;
+    slot.h = player.h ?? 42;
+    slot.facing = player.facing ?? 1;
+    slot.scaleX = player.scaleX ?? 1;
+    slot.scaleY = player.scaleY ?? 1;
+    slot.stridePhase = player.stridePhase ?? 0;
+    slot.age = initialAge;
+    slot.maxAge = maxAge;
+    slot.driftVx = -(player.vx ?? 0) * 0.06;
+    slot.driftVy = -14;
+    slot.phase = validPhase;
+    slot.color = pal.fill;
+    slot.bright = pal.bright;
+    const ratio = Math.max(0, 1 - initialAge / maxAge);
+    slot.alpha = ratio * ratio * 0.72;
+    return slot;
+  }
+  /**
+   * Triggers a lingering trail of phase-tinted player silhouettes when shifting across
+   * red, amber, and cyan phases, opening a brief follow-on trail window for motion echoes.
+   */
+  emitPhaseGhostTrail(player, phase = "cyan") {
+    if (!player) return null;
+    const validPhase = PHASE_PALETTE[phase] ? phase : "cyan";
+    const vx = player.vx ?? 0;
+    const vy = player.vy ?? 0;
+    const trailDir = Math.abs(vx) > 24 ? -Math.sign(vx) : -(player.facing ?? 1);
+    const primary = this.spawnPhaseGhostSnapshot(player, validPhase, 0, 0, PHASE_GHOST_DURATION, 0);
+    this.spawnPhaseGhostSnapshot(
+      player,
+      validPhase,
+      trailDir * 9 - vx * 0.025,
+      -vy * 0.02,
+      PHASE_GHOST_DURATION * 0.9,
+      0.06
+    );
+    this.spawnPhaseGhostSnapshot(
+      player,
+      validPhase,
+      trailDir * 18 - vx * 0.05,
+      -vy * 0.04,
+      PHASE_GHOST_DURATION * 0.8,
+      0.12
+    );
+    this.phaseGhostWindow.active = true;
+    this.phaseGhostWindow.remaining = PHASE_GHOST_WINDOW_DURATION;
+    this.phaseGhostWindow.accum = 0;
+    this.phaseGhostWindow.phase = validPhase;
+    return primary;
+  }
+  capturePhaseGhostTrail(player, dt) {
+    const win = this.phaseGhostWindow;
+    if (!win.active || !player) return;
+    const safeDt = Math.max(0, dt);
+    win.remaining -= safeDt;
+    win.accum += safeDt;
+    while (win.accum >= PHASE_GHOST_EMIT_INTERVAL && win.remaining > 0) {
+      win.accum -= PHASE_GHOST_EMIT_INTERVAL;
+      this.spawnPhaseGhostSnapshot(player, win.phase, 0, 0, PHASE_GHOST_DURATION * 0.82, 0);
+    }
+    if (win.remaining <= 0) {
+      win.active = false;
+      win.remaining = 0;
+      win.accum = 0;
+    }
   }
   /**
    * Triggers a screen-wide purification shockwave and color-matched particle cascade
@@ -432,6 +550,21 @@ class ParticlePool {
       }
     }
     this.updateSiltDrift(dt);
+    for (let i = 0; i < PHASE_GHOST_SLOTS; i++) {
+      const g = this.phaseGhostSlots[i];
+      if (!g.active) continue;
+      g.age += dt;
+      if (g.age >= g.maxAge) {
+        g.active = false;
+        g.alpha = 0;
+        continue;
+      }
+      const remaining = 1 - g.age / g.maxAge;
+      g.alpha = remaining * remaining * 0.72;
+      g.x += g.driftVx * dt;
+      g.y += g.driftVy * dt;
+      g.driftVx *= Math.exp(-5 * dt);
+    }
     for (let i = 0; i < POOL_SIZE; i++) {
       const p = this.slots[i];
       if (!p.active) continue;
@@ -555,6 +688,8 @@ class ParticlePool {
   }
 }
 export {
+  PHASE_GHOST_DURATION,
+  PHASE_GHOST_SLOTS,
   ParticlePool,
   getPurificationPalette
 };

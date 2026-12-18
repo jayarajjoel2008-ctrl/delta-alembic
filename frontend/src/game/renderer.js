@@ -495,6 +495,9 @@ function spawnAmbientParticles(sim, particles, dt) {
       );
     }
   }
+  if (typeof particles.capturePhaseGhostTrail === "function") {
+    particles.capturePhaseGhostTrail(sim.player, dt);
+  }
 }
 function renderScene(ctx, sim, particles, vp, isTitleMode, chromaticAberration, reducedMotion = false) {
   const { width, height, scale, offsetX, offsetY } = vp;
@@ -543,6 +546,7 @@ function renderScene(ctx, sim, particles, vp, isTitleMode, chromaticAberration, 
   for (const lock of sim.floodgates) {
     drawFloodgateLock(ctx, lock, sim.waterTime);
   }
+  drawPhaseGhostTrails(ctx, particles, isTitleMode, reducedMotion);
   drawPlayer(ctx, sim, isTitleMode);
   drawDynamicLightingPools(ctx, sim, isTitleMode, reducedMotion);
   drawElixirBursts(ctx, particles);
@@ -1441,6 +1445,95 @@ function drawFloodgateLock(ctx, lock, t) {
   }
   ctx.restore();
 }
+function computePhaseGhostMetrics(ghost) {
+  if (!ghost || !ghost.active) {
+    return {
+      active: false,
+      alpha: 0,
+      scaleExpand: 1,
+      cx: 0,
+      bottomY: 0,
+      phase: "cyan",
+      fillColor: PHASE_PALETTE.cyan.fill,
+      brightColor: PHASE_PALETTE.cyan.bright,
+      glowColor: PHASE_PALETTE.cyan.glow
+    };
+  }
+  const maxAge = Math.max(0.01, ghost.maxAge ?? 0.78);
+  const remaining = clamp01(1 - (ghost.age ?? 0) / maxAge);
+  const alpha = remaining * remaining * 0.62;
+  const pal = PHASE_PALETTE[ghost.phase] ?? PHASE_PALETTE.cyan;
+  return {
+    active: alpha > 0.015,
+    alpha,
+    scaleExpand: 1 + (1 - remaining) * 0.14,
+    cx: ghost.x + (ghost.w ?? 28) / 2,
+    bottomY: ghost.y + (ghost.h ?? 42),
+    phase: ghost.phase ?? "cyan",
+    fillColor: pal.fill,
+    brightColor: pal.bright,
+    glowColor: pal.glow
+  };
+}
+function drawPhaseGhostTrails(ctx, particles, isTitleMode, reducedMotion = false) {
+  if (isTitleMode || reducedMotion || !particles?.phaseGhostSlots?.length) {
+    return;
+  }
+  const slots = particles.phaseGhostSlots;
+  ctx.save();
+  for (let i = 0; i < slots.length; i++) {
+    const ghost = slots[i];
+    const m = computePhaseGhostMetrics(ghost);
+    if (!m.active) continue;
+    const facing = ghost.facing ?? 1;
+    const stride = Math.sin(ghost.stridePhase ?? 0) * 3.5;
+    ctx.save();
+    ctx.translate(m.cx, m.bottomY);
+    ctx.scale((ghost.scaleX ?? 1) * m.scaleExpand, (ghost.scaleY ?? 1) * m.scaleExpand);
+    // Soft spectral aura halo behind ghost silhouette
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = m.alpha * 0.45;
+    ctx.fillStyle = m.glowColor;
+    ctx.beginPath();
+    ctx.ellipse(0, -21, 20, 26, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Phase-tinted full player silhouette (flask, boots, tunic, helmet dome, visor, arm)
+    ctx.globalAlpha = m.alpha * 0.78;
+    ctx.fillStyle = m.fillColor;
+    ctx.strokeStyle = m.brightColor;
+    ctx.lineWidth = 1.6;
+    const flaskX = -facing * 12;
+    const flaskY = -24;
+    roundRectPath(ctx, flaskX - 6, flaskY - 10, 12, 20, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillRect(-9 + stride, -7, 7, 7);
+    ctx.fillRect(2 - stride, -7, 7, 7);
+    ctx.beginPath();
+    ctx.moveTo(-10, -28);
+    ctx.lineTo(10, -28);
+    ctx.lineTo(12, -6);
+    ctx.lineTo(-12, -6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -33, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.globalAlpha = m.alpha * 0.9;
+    ctx.fillStyle = m.brightColor;
+    ctx.fillRect(facing > 0 ? 1 : -8, -36, 7, 4.5);
+    ctx.lineCap = "round";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(facing * 4, -20);
+    ctx.lineTo(facing * 15, -22);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
 function drawPlayer(ctx, sim, isTitleMode) {
   const p = sim.player;
   const cx = p.x + p.w / 2;
@@ -2145,10 +2238,12 @@ export {
   computeBarrierVignetteMetrics,
   computeEntityGroundShadow,
   computeHeatFogOfWar,
+  computePhaseGhostMetrics,
   computePhaseSwitchEnergy,
   computePhaseSwitchShake,
   computeSmoothPhaseColor,
   computeViewportTransform,
+  drawPhaseGhostTrails,
   drawPhaseGlyph,
   lerpColorRGB,
   parseHexColor,
