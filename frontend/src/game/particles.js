@@ -1,9 +1,10 @@
+import { getPhaseAcousticProfile } from "./audio.js";
 import {
   PHASE_PALETTE,
   WORLD_HEIGHT,
   WORLD_WIDTH
 } from "./types.js";
-const POOL_SIZE = 480;
+const POOL_SIZE = 540;
 const ELIXIR_BURST_SLOTS = 4;
 const ELIXIR_BURST_MAX_RADIUS = 74;
 const PHASE_RIPPLE_SLOTS = 3;
@@ -14,6 +15,29 @@ const PHASE_GHOST_EMIT_INTERVAL = 0.068;
 const SILT_DRIFT_SLOTS = 64;
 const SILT_DRIFT_COLORS = ["#C4A26B", "#9E7F4F", "#7F9495", "#D6BF93"];
 const PURIFICATION_MAX_RADIUS = Math.hypot(WORLD_WIDTH, WORLD_HEIGHT);
+/**
+ * Maps an active phase (red, amber, cyan) and its acoustic fundamental frequency
+ * into harmonic wave kinetics and color-coded vapor trail visual properties.
+ */
+function getPhaseVaporTrailProfile(phase = "cyan") {
+  const validPhase = PHASE_PALETTE[phase] ? phase : "cyan";
+  const pal = PHASE_PALETTE[validPhase];
+  const acoustic = getPhaseAcousticProfile(validPhase);
+  const freqRatio = acoustic.fundamentalHz / 220;
+  return {
+    phase: validPhase,
+    frequencyHz: acoustic.fundamentalHz,
+    harmonicHz: acoustic.harmonicHz,
+    primaryColor: pal.fill,
+    brightColor: pal.bright,
+    accentColor: pal.text,
+    glowColor: pal.glow,
+    waveFreq: 10.5 * freqRatio,
+    waveAmp: 28 / Math.sqrt(freqRatio),
+    buoyancy: 38 + freqRatio * 18,
+    maxLife: validPhase === "red" ? 0.62 : validPhase === "amber" ? 0.54 : 0.48
+  };
+}
 function getPurificationPalette(difficulty, phaseDuration) {
   const phase = difficulty === "Hard" ? "red" : difficulty === "Medium" ? "amber" : "cyan";
   const pal = PHASE_PALETTE[phase];
@@ -48,6 +72,8 @@ class ParticlePool {
       kind: "vapor",
       x: 0,
       y: 0,
+      prevX: 0,
+      prevY: 0,
       vx: 0,
       vy: 0,
       targetX: 0,
@@ -56,6 +82,12 @@ class ParticlePool {
       maxLife: 1,
       size: 3,
       color: "#ffffff",
+      brightColor: "#ffffff",
+      phase: "cyan",
+      frequencyHz: 440,
+      waveAmp: 0,
+      waveFreq: 0,
+      wavePhase: 0,
       alpha: 1
     }));
     this.purificationPulse = {
@@ -214,13 +246,15 @@ class ParticlePool {
     this.siltDrift.bandCenterY = 360;
     this.siltDrift.gustCount = 0;
   }
-  spawn(kind, x, y, vx, vy, maxLife, size, color, targetX = 0, targetY = 0) {
+  spawn(kind, x, y, vx, vy, maxLife, size, color, targetX = 0, targetY = 0, meta = null) {
     const p = this.slots[this.cursor];
     this.cursor = (this.cursor + 1) % POOL_SIZE;
     p.active = true;
     p.kind = kind;
     p.x = x;
     p.y = y;
+    p.prevX = x;
+    p.prevY = y;
     p.vx = vx;
     p.vy = vy;
     p.targetX = targetX;
@@ -229,7 +263,48 @@ class ParticlePool {
     p.maxLife = maxLife;
     p.size = size;
     p.color = color;
+    p.brightColor = meta?.brightColor ?? color;
+    p.phase = meta?.phase ?? "cyan";
+    p.frequencyHz = meta?.frequencyHz ?? 440;
+    p.waveAmp = meta?.waveAmp ?? 0;
+    p.waveFreq = meta?.waveFreq ?? 0;
+    p.wavePhase = meta?.wavePhase ?? 0;
     p.alpha = 1;
+    return p;
+  }
+  /**
+   * Emits color-coded vapor trail particles tuned to the active phase's frequency profile.
+   */
+  emitPhaseVaporTrail(x, y, vx, vy, phase = "cyan", count = 1, spread = 14) {
+    const profile = getPhaseVaporTrailProfile(phase);
+    let last = null;
+    for (let i = 0; i < count; i++) {
+      const jitterX = (Math.random() - 0.5) * spread;
+      const jitterY = (Math.random() - 0.5) * spread * 0.7;
+      const pColor = i % 2 === 0 ? profile.primaryColor : profile.brightColor;
+      const size = (profile.phase === "red" ? 3.8 : profile.phase === "amber" ? 3.3 : 2.8) + Math.random() * 1.4;
+      last = this.spawn(
+        "vapor_trail",
+        x + jitterX,
+        y + jitterY,
+        vx + (Math.random() - 0.5) * 28,
+        vy - (14 + Math.random() * 24),
+        profile.maxLife * (0.85 + Math.random() * 0.3),
+        size,
+        pColor,
+        0,
+        0,
+        {
+          phase: profile.phase,
+          frequencyHz: profile.frequencyHz,
+          brightColor: profile.accentColor,
+          waveAmp: profile.waveAmp,
+          waveFreq: profile.waveFreq,
+          wavePhase: (i * 1.35 + Math.random() * Math.PI * 2)
+        }
+      );
+    }
+    return last;
   }
   burst(kind, x, y, count, speedMin, speedMax, color, sizeMin = 2.5, sizeMax = 5.5, lifeMin = 0.25, lifeMax = 0.6) {
     for (let i = 0; i < count; i++) {
@@ -574,6 +649,9 @@ class ParticlePool {
         continue;
       }
       const ratio = p.life / p.maxLife;
+      const age = p.maxLife - p.life;
+      p.prevX = p.x;
+      p.prevY = p.y;
       p.alpha = Math.min(1, ratio * 1.35);
       if (p.kind === "condense_arc") {
         const dx = p.targetX - p.x;
@@ -582,6 +660,13 @@ class ParticlePool {
         p.vy += dy * 12 * dt;
         p.vx *= 0.88;
         p.vy *= 0.88;
+      } else if (p.kind === "vapor_trail") {
+        const osc = Math.sin(age * p.waveFreq + p.wavePhase) * p.waveAmp;
+        const buoyancy = 38 + (p.frequencyHz / 440) * 30;
+        p.vy -= buoyancy * dt;
+        p.vx *= Math.exp(-3.4 * dt);
+        p.x += osc * dt;
+        p.alpha = Math.min(0.9, Math.sin(ratio * Math.PI) * 0.95);
       } else if (p.kind === "silt") {
         p.vy += 460 * dt;
       } else if (p.kind === "spark") {
@@ -691,5 +776,6 @@ export {
   PHASE_GHOST_DURATION,
   PHASE_GHOST_SLOTS,
   ParticlePool,
+  getPhaseVaporTrailProfile,
   getPurificationPalette
 };

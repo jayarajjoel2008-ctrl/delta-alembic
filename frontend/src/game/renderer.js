@@ -361,16 +361,20 @@ function spawnAmbientParticles(sim, particles, dt) {
     if (Math.random() < rate * dt) {
       const px = node.x + (Math.random() - 0.5) * 34;
       const py = node.baseY - 26 - Math.random() * 20;
-      particles.spawn(
-        "vapor",
-        px,
-        py,
-        (Math.random() - 0.5) * 14,
-        -48 - Math.random() * 44,
-        0.9 + Math.random() * 0.5,
-        3 + Math.random() * 3.5,
-        node.isolated ? pal.bright : pal.fill
-      );
+      if (node.phase === sim.activePhase && typeof particles.emitPhaseVaporTrail === "function") {
+        particles.emitPhaseVaporTrail(px, py, (Math.random() - 0.5) * 16, -24, sim.activePhase, 1, 10);
+      } else {
+        particles.spawn(
+          "vapor",
+          px,
+          py,
+          (Math.random() - 0.5) * 14,
+          -48 - Math.random() * 44,
+          0.9 + Math.random() * 0.5,
+          3 + Math.random() * 3.5,
+          node.isolated ? pal.bright : pal.fill
+        );
+      }
     }
     if (node.activeCondense && Math.random() < 30 * dt) {
       const p = sim.player;
@@ -387,6 +391,25 @@ function spawnAmbientParticles(sim, particles, dt) {
         node.inPhaseMatch ? pal.bright : "#FFB169",
         node.x,
         node.baseY - 46
+      );
+    }
+  }
+  // Emit color-coded player vapor trail wisps synchronized with active phase frequency
+  if (typeof particles.emitPhaseVaporTrail === "function") {
+    const p = sim.player;
+    const speed = Math.hypot(p.vx ?? 0, p.vy ?? 0);
+    const trailRate = p.condensing ? 24 : !p.grounded ? 20 : speed > 35 ? 18 : 4;
+    if (Math.random() < trailRate * dt) {
+      const originX = p.x + p.w / 2 - p.facing * 8;
+      const originY = p.y + p.h * 0.56;
+      particles.emitPhaseVaporTrail(
+        originX,
+        originY,
+        -(p.vx ?? 0) * 0.16,
+        -(p.vy ?? 0) * 0.08,
+        sim.activePhase,
+        1,
+        12
       );
     }
   }
@@ -1772,6 +1795,34 @@ function drawParticles(ctx, particles) {
       ctx.fillStyle = "#FFFFFF";
       ctx.beginPath();
       ctx.arc(p.x - r * 0.28, p.y - r * 0.28, Math.max(0.8, r * 0.34), 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+    if (p.kind === "vapor_trail") {
+      const r = Math.max(1.5, p.size);
+      const dx = p.x - (p.prevX ?? p.x);
+      const dy = p.y - (p.prevY ?? p.y);
+      const tailX = p.x - dx * 2.8 - p.vx * 0.032;
+      const tailY = p.y - dy * 2.8 - p.vy * 0.032;
+      ctx.lineCap = "round";
+      ctx.globalAlpha = alpha * 0.34;
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = r * 2.1;
+      ctx.beginPath();
+      ctx.moveTo(tailX, tailY);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = p.brightColor ?? p.color;
+      ctx.lineWidth = Math.max(1.1, r * 0.82);
+      ctx.beginPath();
+      ctx.moveTo(tailX, tailY);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      ctx.globalAlpha = alpha * 0.92;
+      ctx.fillStyle = p.brightColor ?? "#FFFFFF";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(1, r * 0.58), 0, Math.PI * 2);
       ctx.fill();
       continue;
     }

@@ -64,6 +64,7 @@ import {
   PHASE_GHOST_DURATION,
   PHASE_GHOST_SLOTS,
   ParticlePool,
+  getPhaseVaporTrailProfile,
   getPurificationPalette
 } from "./particles.js";
 import {
@@ -1709,5 +1710,42 @@ test("SoundEngine applies distinct acoustic resonance frequencies and filter swe
     assert.equal(fNode.Q.calls[0][1], prof.filterQ);
     assert.ok(fNode.frequency.calls.some((c) => c[0] === "exp" && c[1] === prof.filterPeakHz));
     assert.ok(fNode.frequency.calls.some((c) => c[0] === "exp" && c[1] === prof.filterEndHz));
+  }
+});
+
+test("particle pool emits color-coded vapor trails synchronized with active phase acoustic frequencies", () => {
+  const redV = getPhaseVaporTrailProfile("red");
+  const amberV = getPhaseVaporTrailProfile("amber");
+  const cyanV = getPhaseVaporTrailProfile("cyan");
+
+  assert.equal(redV.frequencyHz, PHASE_ACOUSTIC_PROFILES.red.fundamentalHz);
+  assert.equal(amberV.frequencyHz, PHASE_ACOUSTIC_PROFILES.amber.fundamentalHz);
+  assert.equal(cyanV.frequencyHz, PHASE_ACOUSTIC_PROFILES.cyan.fundamentalHz);
+  assert.ok(redV.waveFreq < amberV.waveFreq && amberV.waveFreq < cyanV.waveFreq, "higher pitch phases oscillate faster");
+
+  const pool = new ParticlePool();
+  for (const phase of ["red", "amber", "cyan"]) {
+    pool.clear();
+    const pal = PHASE_PALETTE[phase];
+    const prof = getPhaseVaporTrailProfile(phase);
+    const trail = pool.emitPhaseVaporTrail(300, 400, -40, -10, phase, 4, 8);
+    assert.ok(trail && trail.active);
+    assert.equal(trail.kind, "vapor_trail");
+    assert.equal(trail.phase, phase);
+    assert.equal(trail.frequencyHz, prof.frequencyHz);
+    assert.ok(trail.color === pal.fill || trail.color === pal.bright);
+
+    const startY = trail.y;
+    for (let i = 0; i < 8; i++) {
+      pool.update(1 / 60);
+    }
+    assert.ok(trail.active, "vapor trail persists across active flight");
+    assert.ok(trail.y < startY, "vapor trail rises buoyantly");
+    assert.notEqual(trail.prevY, trail.y, "previous coordinates update for streaked ribbon rendering");
+
+    for (let i = 0; i < 60; i++) {
+      pool.update(1 / 60);
+    }
+    assert.equal(trail.active, false, "vapor trail expires cleanly after lifetime");
   }
 });

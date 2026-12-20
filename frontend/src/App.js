@@ -696,8 +696,10 @@ export function initApp() {
       const y = ev.y ?? WORLD_HEIGHT / 2;
       if (ev.kind === 'jump') {
         particles.burst('steam', x, y, 5, 25, 85, '#D7E7ED', 2, 4, 0.18, 0.34);
+        particles.emitPhaseVaporTrail(x, y - 10, -sim.player.vx * 0.15, 20, sim.activePhase, 4, 16);
       } else if (ev.kind === 'land') {
         particles.burst('steam', x, y, 5, 30, 95, '#C4B395', 2, 4, 0.16, 0.3);
+        particles.emitPhaseVaporTrail(x, y - 6, 0, -20, sim.activePhase, 3, 18);
       } else if (ev.kind === 'vent') {
         particles.burst('steam', x, y, 16, 65, 195, '#C7F8FF', 3.5, 6.5, 0.28, 0.55);
       } else if (ev.kind === 'elixir_isolated') {
@@ -713,12 +715,14 @@ export function initApp() {
         const py = ev.playerY ?? sim.player.y + sim.player.h / 2;
         particles.emitPhaseRipple(px, py, phase, 'phase_switch');
         particles.emitPhaseGhostTrail(sim.player, phase);
+        particles.emitPhaseVaporTrail(px, py, -sim.player.vx * 0.1, -30, phase, 7, 26);
       } else if (ev.kind === 'barrier_pass') {
         const phase = ev.phase ?? sim.activePhase;
         const pal = PHASE_PALETTE[phase];
         particles.emitPhaseRipple(x, y, phase, 'barrier_pass');
         particles.emitBarrierVignetteFlash(phase);
         particles.burst('elixir', x, y, 8, 45, 130, pal.bright, 2, 4, 0.24, 0.45);
+        particles.emitPhaseVaporTrail(x, y, 0, -25, phase, 5, 18);
       } else if (ev.kind === 'barrier_scorch') {
         const pal = PHASE_PALETTE[ev.phase ?? 'red'];
         particles.burst('spark', x, y, 14, 70, 220, pal.bright, 2.5, 5, 0.22, 0.48);
