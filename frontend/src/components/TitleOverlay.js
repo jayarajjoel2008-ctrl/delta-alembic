@@ -16,6 +16,7 @@ export function renderTitleOverlay(
     onStart,
     onEditProfile,
     onOpenLeaderboard,
+    onOpenSettings,
   }
 ) {
   const phasePal = candidateProfile ? PHASE_PALETTE[candidateProfile.affinityPhase] : null;
@@ -110,6 +111,13 @@ export function renderTitleOverlay(
           >
             Leaderboard
           </button>
+          <button
+            type="button"
+            data-open-settings="true"
+            class="px-5 py-3.5 text-sm font-bold tracking-wider uppercase text-[#CFE0EA] bg-[#14202A]/90 hover:bg-[#1D2D3B] hover:border-[#84EEFA] rounded-md border border-[#3E5260] shadow-[0_10px_24px_rgba(0,0,0,0.45)] transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#84EEFA]"
+          >
+            Settings
+          </button>
         </div>
 
         <div class="mt-5 flex flex-wrap items-center justify-center gap-3">
@@ -165,6 +173,13 @@ export function renderTitleOverlay(
     e.currentTarget.blur();
     if (typeof onOpenLeaderboard === 'function') {
       onOpenLeaderboard();
+    }
+  });
+
+  container.querySelector('[data-open-settings]')?.addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    if (typeof onOpenSettings === 'function') {
+      onOpenSettings();
     }
   });
 }

@@ -108,6 +108,13 @@ import {
   recordStageCleared,
   saveProgress
 } from "./progression.js";
+import {
+  computeCrtPostProcessMetrics,
+  createDefaultSettings,
+  loadSettings,
+  saveSettings,
+  toggleCrtSetting
+} from "./settings.js";
 import { PHASE_PALETTE, WORLD_HEIGHT, WORLD_WIDTH } from "./types.js";
 test("all 10 stages exist with expected Starter/Standard (1-2), Medium (3), and Hard (4-10) difficulty tiers", () => {
   assert.equal(LEVELS.length, 10, "Game must contain exactly 10 stages");
@@ -1748,4 +1755,48 @@ test("particle pool emits color-coded vapor trails synchronized with active phas
     }
     assert.equal(trail.active, false, "vapor trail expires cleanly after lifetime");
   }
+});
+
+test("retro CRT scanline & phosphor bloom settings toggle cleanly, persist, and compute phase-tinted metrics", () => {
+  const defaults = createDefaultSettings();
+  assert.equal(defaults.crtEnabled, false, "CRT post-processing is optional and disabled by default");
+
+  const offMetrics = computeCrtPostProcessMetrics(defaults, "cyan", 1.2, false);
+  assert.equal(offMetrics.active, false);
+  assert.equal(offMetrics.scanlineOpacity, 0);
+  assert.equal(offMetrics.bloomOpacity, 0);
+  assert.equal(offMetrics.canvasFilter, "none");
+
+  const enabled = toggleCrtSetting(defaults);
+  assert.equal(enabled.crtEnabled, true);
+
+  const cyanCrt = computeCrtPostProcessMetrics(enabled, "cyan", 0.8, false);
+  const redCrt = computeCrtPostProcessMetrics(enabled, "red", 0.8, false);
+  const amberCrt = computeCrtPostProcessMetrics(enabled, "amber", 0.8, false);
+
+  assert.equal(cyanCrt.active, true);
+  assert.ok(cyanCrt.scanlineOpacity > 0.2 && cyanCrt.scanlineOpacity <= 0.65);
+  assert.ok(cyanCrt.bloomOpacity > 0.14);
+  assert.ok(cyanCrt.canvasFilter.includes("drop-shadow("));
+  assert.notEqual(cyanCrt.bloomTintRgb, redCrt.bloomTintRgb);
+  assert.notEqual(amberCrt.bloomTintRgb, redCrt.bloomTintRgb);
+
+  // Reduced motion eliminates CRT flicker/sweep movement
+  const rmA = computeCrtPostProcessMetrics(enabled, "cyan", 0.1, true);
+  const rmB = computeCrtPostProcessMetrics(enabled, "cyan", 1.7, true);
+  assert.equal(rmA.sweepOpacity, 0);
+  assert.equal(rmA.scanlineOpacity, rmB.scanlineOpacity);
+  assert.equal(rmA.bloomOpacity, rmB.bloomOpacity);
+
+  // Persistence round-trip
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, v)
+  };
+  saveSettings(mockStorage, { ...enabled, crtScanlineIntensity: 0.75, crtBloomIntensity: 0.65 });
+  const restored = loadSettings(mockStorage);
+  assert.equal(restored.crtEnabled, true);
+  assert.equal(restored.crtScanlineIntensity, 0.75);
+  assert.equal(restored.crtBloomIntensity, 0.65);
 });

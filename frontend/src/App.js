@@ -7,10 +7,12 @@ import {
   formatTime,
   mountGameHud,
 } from './components/GameHud.js';
+import { applyCrtPostProcessDom, getCrtOverlayRefs } from './components/CrtOverlay.js';
 import { applyHeatAberrationDom, getHeatAberrationRefs } from './components/HeatAberrationOverlay.js';
 import { renderLeaderboardModal } from './components/LeaderboardModal.js';
 import { applyCursorDom, initPhaseCursor } from './components/PhaseCursor.js';
 import { renderProfileSetupOverlay } from './components/ProfileSetupOverlay.js';
+import { renderSettingsModal } from './components/SettingsModal.js';
 import { renderStageSelectOverlay } from './components/StageSelectOverlay.js';
 import { renderStatusModal } from './components/StatusModal.js';
 import { renderTitleOverlay } from './components/TitleOverlay.js';
@@ -73,6 +75,13 @@ import {
 } from './game/progression.js';
 import { calculateRunScore, getTotalScore } from './game/scoring.js';
 import {
+  computeCrtPostProcessMetrics,
+  loadSettings,
+  sanitizeSettings,
+  saveSettings,
+  toggleCrtSetting,
+} from './game/settings.js';
+import {
   buildSegmentTimerBreakdown,
   commitRunSplits,
   computeLiveSplitHudMetrics,
@@ -134,10 +143,7 @@ export function initApp() {
   let splitStore = loadSplitStore(storage, LEVELS.length);
   let ghostStore = loadGhostStore(storage, LEVELS.length);
   let leaderboard = loadLeaderboard(storage, LEVELS.length);
-  let leaderboardOpen = false;
-  let leaderboardStageIdx = initialStage;
-  const leaderboardLayer = document.createElement('div');
-  modalLayer.parentElement?.appendChild(leaderboardLayer);
+  let settings = loadSettings(storage);
   let candidateProfile = loadCandidateProfile(storage);
   const highestInitial = getHighestUnlockedStage(progress.clearedStages, LEVELS.length);
   let initialStage = highestInitial;
@@ -149,6 +155,13 @@ export function initApp() {
       initialStage = launchParams.requestedStage;
     }
   }
+  let leaderboardOpen = false;
+  let leaderboardStageIdx = initialStage;
+  let settingsOpen = false;
+  const leaderboardLayer = document.createElement('div');
+  const settingsLayer = document.createElement('div');
+  modalLayer.parentElement?.appendChild(leaderboardLayer);
+  modalLayer.parentElement?.appendChild(settingsLayer);
 
   let status = launchParams.autostart ? 'playing' : 'landing';
   let profileMode = 'create';
@@ -178,6 +191,7 @@ export function initApp() {
   let hudController = null;
 
   const aberrationRefs = getHeatAberrationRefs();
+  const crtRefs = getCrtOverlayRefs();
   const cursorRefs = initPhaseCursor(LEVELS[initialStage].startingPhase);
   const cursorState = createCursorState(LEVELS[initialStage].startingPhase);
   const cursorTarget = {
@@ -234,6 +248,7 @@ export function initApp() {
         onStart: handleOpenStageSelect,
         onEditProfile: () => handleOpenProfileEdit('title'),
         onOpenLeaderboard: () => handleOpenLeaderboard(selectedStage),
+        onOpenSettings: handleOpenSettings,
       });
     } else if (status === 'stages') {
       renderStageSelectOverlay(overlayLayer, {
@@ -244,6 +259,7 @@ export function initApp() {
         onLaunchStage: handleLaunchStage,
         onBack: handleBackToTitle,
         onOpenLeaderboard: (stageIdx) => handleOpenLeaderboard(stageIdx),
+        onOpenSettings: handleOpenSettings,
       });
     } else {
       overlayLayer.innerHTML = '';
@@ -289,14 +305,63 @@ export function initApp() {
       status,
       summary,
       segmentBreakdown,
+      settings,
       currentStage: selectedStage,
       onResume: handlePauseToggle,
       onRestart: handleRestart,
       onNextStage: handleNextStage,
       onTitle: handleReturnToStages,
       onOpenLeaderboard: (stageIdx) => handleOpenLeaderboard(stageIdx),
+      onToggleCrt: handleToggleCrt,
+      onOpenSettings: handleOpenSettings,
     });
   };
+
+  const renderSettingsView = () => {
+    renderSettingsModal(settingsLayer, {
+      open: settingsOpen,
+      settings,
+      muted,
+      onUpdateSettings: handleUpdateSettings,
+      onToggleMute: handleToggleMute,
+      onClose: handleCloseSettings,
+    });
+  };
+
+  function handleUpdateSettings(nextSettings) {
+    settings = sanitizeSettings(nextSettings);
+    saveSettings(getSafeStorage(), settings);
+    applyCrtPostProcessDom(
+      crtRefs,
+      canvas,
+      computeCrtPostProcessMetrics(
+        settings,
+        sim.activePhase,
+        sim.waterTime,
+        Boolean(reducedMotionQuery?.matches)
+      )
+    );
+    if (settingsOpen) {
+      renderSettingsView();
+    }
+    if (status === 'paused') {
+      renderModalForStatus();
+    }
+  }
+
+  function handleToggleCrt() {
+    handleUpdateSettings(toggleCrtSetting(settings));
+  }
+
+  function handleOpenSettings() {
+    settingsOpen = true;
+    renderSettingsView();
+  }
+
+  function handleCloseSettings() {
+    settingsOpen = false;
+    renderSettingsView();
+  }
 
   const renderLeaderboardView = () => {
     renderLeaderboardModal(leaderboardLayer, {
@@ -462,6 +527,9 @@ export function initApp() {
     if (hudController) {
       hudController.update(hud, muted);
     }
+    if (settingsOpen) {
+      renderSettingsView();
+    }
   }
 
   // Initial mount render + backend hydration
@@ -544,6 +612,13 @@ export function initApp() {
       return;
     }
     const code = e.code;
+    if (settingsOpen) {
+      if (code === 'Escape' && !e.repeat) {
+        e.preventDefault();
+        handleCloseSettings();
+      }
+      return;
+    }
     if (leaderboardOpen) {
       if (code === 'Escape' && !e.repeat) {
         e.preventDefault();
@@ -1062,6 +1137,16 @@ export function initApp() {
       Boolean(reducedMotionQuery?.matches)
     );
     applyHeatAberrationDom(aberrationRefs, aberrationMetrics);
+    applyCrtPostProcessDom(
+      crtRefs,
+      canvas,
+      computeCrtPostProcessMetrics(
+        settings,
+        sim.activePhase,
+        sim.waterTime,
+        Boolean(reducedMotionQuery?.matches)
+      )
+    );
 
     if (
       activePbGhost &&

@@ -60,6 +60,20 @@
         <div id="aberration-prism" class="absolute inset-0 mix-blend-screen" style="opacity: 0"></div>
       </div>
 
+      <!-- Optional Retro CRT Scanline & Phosphor Bloom Post-Processing Overlay -->
+      <div
+        id="crt-overlay"
+        data-testid="crt-overlay"
+        data-enabled="false"
+        aria-hidden="true"
+        class="fixed inset-0 z-[48] pointer-events-none select-none overflow-hidden opacity-0 transition-opacity duration-200"
+      >
+        <div id="crt-scanlines" class="crt-scanlines absolute inset-0" style="opacity: 0"></div>
+        <div id="crt-bloom" class="absolute inset-0 mix-blend-screen" style="opacity: 0"></div>
+        <div id="crt-sweep" class="crt-sweep-bar absolute inset-x-0 h-16 will-change-transform mix-blend-screen" style="opacity: 0"></div>
+        <div id="crt-vignette" class="crt-vignette absolute inset-0" style="opacity: 0"></div>
+      </div>
+
       <!-- Phase-Reactive Animated Custom Cursor -->
       <div
         id="phase-cursor"

@@ -124,7 +124,7 @@ function renderSegmentTimerBreakdownHtml(breakdown, isPaused) {
 
 export function renderStatusModal(
   container,
-  { status, summary, segmentBreakdown, currentStage, onResume, onRestart, onNextStage, onTitle, onOpenLeaderboard }
+  { status, summary, segmentBreakdown, settings, currentStage, onResume, onRestart, onNextStage, onTitle, onOpenLeaderboard, onToggleCrt, onOpenSettings }
 ) {
   if (status !== 'paused' && status !== 'victory' && status !== 'defeat') {
     container.innerHTML = '';
@@ -280,6 +280,39 @@ export function renderStatusModal(
     : (segmentBreakdown ?? null);
   const segmentBreakdownHtml = renderSegmentTimerBreakdownHtml(effectiveBreakdown, isPaused);
 
+  const crtEnabled = Boolean(settings?.crtEnabled);
+  const pauseSettingsHtml = isPaused
+    ? `<div class="mt-4 rounded-md border border-[#2A3B47] bg-[#0F1921] px-3 py-2.5 flex items-center justify-between gap-3" data-testid="pause-settings-panel">
+        <div class="min-w-0">
+          <div class="text-xs font-semibold text-[#F4EBD9]">Retro CRT &amp; Phosphor Bloom</div>
+          <div class="text-[10px] text-[#8FA2AE]">Scanline &amp; arcade phosphor post-processing</div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            role="switch"
+            aria-checked="${crtEnabled ? 'true' : 'false'}"
+            data-pause-crt-toggle="true"
+            data-testid="pause-crt-toggle"
+            class="px-2.5 py-1 rounded border text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+              crtEnabled
+                ? 'bg-[#2C7888] border-[#84EEFA] text-[#FFF8E6]'
+                : 'bg-[#16212A] border-[#3B4E5C] text-[#9EB0BC]'
+            }"
+          >
+            ${crtEnabled ? 'CRT ON' : 'CRT OFF'}
+          </button>
+          <button
+            type="button"
+            data-modal-settings="true"
+            class="px-2.5 py-1 rounded border border-[#3B4E5C] bg-[#18242E] hover:bg-[#233442] text-[10px] font-semibold uppercase tracking-wider text-[#CFE0EA] transition-colors cursor-pointer"
+          >
+            Tune
+          </button>
+        </div>
+      </div>`
+    : '';
+
   const primaryButtons = [
     isPaused
       ? `<button type="button" data-modal-resume="true" class="w-full py-3 px-5 rounded-md font-bold text-sm text-[#101820] bg-[#DEB972] hover:bg-[#ECCB88] transition-colors cursor-pointer whitespace-nowrap">Resume</button>`
@@ -322,6 +355,7 @@ export function renderStatusModal(
         ${statsHtml}
         ${splitRowsHtml}
         ${segmentBreakdownHtml}
+        ${pauseSettingsHtml}
 
         <div class="mt-6 flex flex-col gap-2.5">
           ${primaryButtons}
@@ -369,6 +403,17 @@ export function renderStatusModal(
     e.currentTarget.blur();
     if (typeof onOpenLeaderboard === 'function') {
       onOpenLeaderboard(currentStage);
+    }
+  });
+  container.querySelector('[data-pause-crt-toggle]')?.addEventListener('click', () => {
+    if (typeof onToggleCrt === 'function') {
+      onToggleCrt();
+    }
+  });
+  container.querySelector('[data-modal-settings]')?.addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    if (typeof onOpenSettings === 'function') {
+      onOpenSettings();
     }
   });
 }

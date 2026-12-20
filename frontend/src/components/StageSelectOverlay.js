@@ -124,7 +124,7 @@ function buildBriefingInnerHtml(lvl, clearedSet, bestTimes, highestUnlockedStage
 
 export function renderStageSelectOverlay(
   container,
-  { clearedStages, bestTimes, highestUnlockedStage, allTimeBest, onLaunchStage, onBack, onOpenLeaderboard }
+  { clearedStages, bestTimes, highestUnlockedStage, allTimeBest, onLaunchStage, onBack, onOpenLeaderboard, onOpenSettings }
 ) {
   const clearedSet = new Set(clearedStages);
   let inspectedIdx = Math.min(highestUnlockedStage, LEVELS.length - 1);
@@ -400,7 +400,14 @@ export function renderStageSelectOverlay(
           </p>
         </div>
 
-        <div class="flex items-center gap-4 text-right">
+        <div class="flex items-center gap-3 text-right">
+          <button
+            type="button"
+            data-stages-settings="true"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-[#425563] bg-[#14202A]/90 hover:bg-[#1E2E3B] hover:border-[#84EEFA] text-xs font-semibold uppercase tracking-wider text-[#CFE0EA] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#84EEFA]"
+          >
+            Settings
+          </button>
           <button
             type="button"
             data-stages-leaderboard="true"
@@ -531,6 +538,13 @@ export function renderStageSelectOverlay(
     e.currentTarget.blur();
     if (typeof onOpenLeaderboard === 'function') {
       onOpenLeaderboard(inspectedIdx);
+    }
+  });
+
+  container.querySelector('[data-stages-settings]')?.addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    if (typeof onOpenSettings === 'function') {
+      onOpenSettings();
     }
   });
 
