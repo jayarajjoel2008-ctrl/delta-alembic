@@ -259,6 +259,145 @@ function computeLiveSplitHudMetrics({
   };
 }
 
+/**
+ * Builds a dedicated per-segment speedrun timer breakdown for the Pause Menu
+ * and End-of-Run Summary Modal, including segment durations, relative share %,
+ * Gold targets/deltas, active in-progress segment clock, and Sum of Best (SoB).
+ */
+function buildSegmentTimerBreakdown({
+  elapsed = 0,
+  splitTimes = [],
+  splitNodes = [],
+  levelAlembics = [],
+  baselineRecord = null,
+  totalAlembics = 3,
+  isPaused = false
+}) {
+  const safeTotal = Math.max(1, totalAlembics, Array.isArray(splitTimes) ? splitTimes.length : 0);
+  const completedCount = Array.isArray(splitTimes) ? splitTimes.length : 0;
+  const safeElapsed = Math.max(0, Number.isFinite(elapsed) ? elapsed : 0);
+  const lastCompletedTime = completedCount > 0 ? splitTimes[completedCount - 1] : 0;
+  const segments = [];
+  let maxDuration = 0;
+  let totalSegmentTime = 0;
+  let fastestIndex = -1;
+  let fastestDuration = Infinity;
+
+  for (let i = 0; i < safeTotal; i++) {
+    const completed = i < completedCount && typeof splitTimes[i] === "number" && Number.isFinite(splitTimes[i]);
+    const isActiveSeg = !completed && i === completedCount && safeElapsed > lastCompletedTime;
+    const prevCum = i === 0 ? 0 : (splitTimes[i - 1] ?? lastCompletedTime);
+    const duration = completed
+      ? Math.max(0, splitTimes[i] - (i === 0 ? 0 : splitTimes[i - 1]))
+      : isActiveSeg
+        ? Math.max(0, safeElapsed - prevCum)
+        : null;
+
+    const status = completed
+      ? "completed"
+      : isActiveSeg
+        ? isPaused
+          ? "active"
+          : "stopped"
+        : "pending";
+
+    const node = splitNodes?.[i] ?? levelAlembics?.[i] ?? null;
+    const goldTarget =
+      typeof baselineRecord?.goldSegments?.[i] === "number" && Number.isFinite(baselineRecord.goldSegments[i])
+        ? baselineRecord.goldSegments[i]
+        : null;
+    const pbCum =
+      typeof baselineRecord?.pbSplits?.[i] === "number" && Number.isFinite(baselineRecord.pbSplits[i])
+        ? baselineRecord.pbSplits[i]
+        : null;
+    const pbPrev =
+      i === 0
+        ? 0
+        : typeof baselineRecord?.pbSplits?.[i - 1] === "number" && Number.isFinite(baselineRecord.pbSplits[i - 1])
+          ? baselineRecord.pbSplits[i - 1]
+          : null;
+    const pbSegmentTarget = pbCum !== null && pbPrev !== null ? Math.max(0, pbCum - pbPrev) : null;
+
+    let goldDelta = null;
+    if (completed && goldTarget !== null) {
+      goldDelta = duration - goldTarget;
+    } else if (isActiveSeg && goldTarget !== null && duration > goldTarget + EPSILON) {
+      goldDelta = duration - goldTarget;
+    }
+
+    const beatExistingGold = completed && goldTarget !== null && goldDelta < -EPSILON;
+    const isFirstGold = completed && goldTarget === null;
+
+    if (typeof duration === "number") {
+      maxDuration = Math.max(maxDuration, duration);
+      totalSegmentTime += duration;
+      if (completed && duration < fastestDuration) {
+        fastestDuration = duration;
+        fastestIndex = i;
+      }
+    }
+
+    segments.push({
+      index: i,
+      label: completed ? (node?.label ?? `Segment ${i + 1}`) : `Segment ${i + 1}`,
+      phase: completed ? (node?.phase ?? null) : null,
+      status,
+      duration,
+      cumulative: completed ? splitTimes[i] : isActiveSeg ? safeElapsed : null,
+      goldTarget,
+      pbSegmentTarget,
+      goldDelta,
+      beatExistingGold,
+      isFirstGold,
+      sharePct: 0,
+      barPct: 0,
+      isFastest: false
+    });
+  }
+
+  const denomShare = Math.max(0.001, totalSegmentTime, safeElapsed);
+  const denomBar = Math.max(0.001, maxDuration);
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (typeof seg.duration === "number") {
+      seg.sharePct = Math.round((seg.duration / denomShare) * 100);
+      seg.barPct = Math.max(6, Math.min(100, Math.round((seg.duration / denomBar) * 100)));
+    }
+    seg.isFastest = i === fastestIndex;
+  }
+
+  let sumOfBest = null;
+  if (
+    baselineRecord &&
+    Array.isArray(baselineRecord.goldSegments) &&
+    baselineRecord.goldSegments.length >= safeTotal
+  ) {
+    let sob = 0;
+    let valid = true;
+    for (let i = 0; i < safeTotal; i++) {
+      const g = baselineRecord.goldSegments[i];
+      if (typeof g !== "number" || !Number.isFinite(g)) {
+        valid = false;
+        break;
+      }
+      sob += g;
+    }
+    if (valid) sumOfBest = sob;
+  }
+
+  return {
+    segments,
+    completedCount,
+    totalSegments: safeTotal,
+    elapsed: safeElapsed,
+    activeSegmentElapsed: completedCount < safeTotal ? Math.max(0, safeElapsed - lastCompletedTime) : 0,
+    fastestIndex,
+    fastestDuration: fastestIndex >= 0 ? fastestDuration : null,
+    sumOfBest,
+    pbTotalTime: baselineRecord?.pbTotalTime ?? null
+  };
+}
+
 function loadSplitStore(storage, totalStages = 10) {
   if (!storage) return createEmptySplitStore();
   try {
@@ -298,6 +437,7 @@ function saveSplitStore(storage, store) {
 
 export {
   SPLITS_STORAGE_KEY,
+  buildSegmentTimerBreakdown,
   commitRunSplits,
   computeLiveSplitHudMetrics,
   createEmptySplitStore,

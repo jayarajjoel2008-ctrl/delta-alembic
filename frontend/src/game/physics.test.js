@@ -53,6 +53,7 @@ import {
 } from "./avatars.js";
 import { calculateRunScore, formatScore, getScoreGrade, getTotalScore } from "./scoring.js";
 import {
+  buildSegmentTimerBreakdown,
   commitRunSplits,
   computeLiveSplitHudMetrics,
   createEmptySplitStore,
@@ -1411,4 +1412,56 @@ test("split-time comparison tracks isolation splits, gold segment deltas, PB pac
   const restored = loadSplitStore(mockStorage, 10);
   assert.equal(restored.stages[0].pbTotalTime, 20.0);
   assert.equal(restored.stages[0].goldSegments[1], 5.5);
+});
+
+test("speedrun segment timer breakdown builds mid-run pause and post-run summary timing splits accurately", () => {
+  const baseline = {
+    pbTotalTime: 20.0,
+    pbSplits: [5.0, 12.0, 20.0],
+    goldSegments: [4.5, 6.0, 7.5]
+  };
+  const splitNodes = LEVELS[0].alembics.map((a) => ({ id: a.id, label: a.label, phase: a.phase }));
+
+  // Mid-run pause after isolating 1st elixir at 4.0s (beats gold 4.5s!) and spending 7.0s in 2nd segment (elapsed 11.0s)
+  const pausedBreakdown = buildSegmentTimerBreakdown({
+    elapsed: 11.0,
+    splitTimes: [4.0],
+    splitNodes: splitNodes.slice(0, 1),
+    levelAlembics: LEVELS[0].alembics,
+    baselineRecord: baseline,
+    totalAlembics: 3,
+    isPaused: true
+  });
+  assert.equal(pausedBreakdown.completedCount, 1);
+  assert.equal(pausedBreakdown.sumOfBest, 18.0);
+  assert.equal(pausedBreakdown.fastestDuration, 4.0);
+  assert.equal(pausedBreakdown.segments[0].status, "completed");
+  assert.equal(pausedBreakdown.segments[0].beatExistingGold, true);
+  assert.equal(pausedBreakdown.segments[0].duration, 4.0);
+  assert.equal(pausedBreakdown.segments[1].status, "active");
+  assert.equal(pausedBreakdown.segments[1].duration, 7.0);
+  assert.ok(Math.abs(pausedBreakdown.segments[1].goldDelta - 1.0) < 1e-6, "active segment behind gold shows positive delta");
+  assert.equal(pausedBreakdown.segments[2].status, "pending");
+  assert.equal(pausedBreakdown.segments[2].duration, null);
+
+  // Full victory summary breakdown: splits [4.0, 9.5, 19.0] -> segments [4.0, 5.5, 9.5]
+  const summaryBreakdown = buildSegmentTimerBreakdown({
+    elapsed: 19.0,
+    splitTimes: [4.0, 9.5, 19.0],
+    splitNodes,
+    levelAlembics: LEVELS[0].alembics,
+    baselineRecord: baseline,
+    totalAlembics: 3,
+    isPaused: false
+  });
+  assert.equal(summaryBreakdown.completedCount, 3);
+  assert.equal(summaryBreakdown.fastestIndex, 0);
+  assert.equal(summaryBreakdown.segments[0].isFastest, true);
+  assert.equal(summaryBreakdown.segments[1].beatExistingGold, true);
+  assert.equal(summaryBreakdown.segments[2].beatExistingGold, false);
+  assert.equal(summaryBreakdown.segments[2].barPct, 100);
+  assert.equal(
+    summaryBreakdown.segments.reduce((sum, s) => sum + s.sharePct, 0),
+    100
+  );
 });

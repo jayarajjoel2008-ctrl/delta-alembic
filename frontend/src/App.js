@@ -57,6 +57,7 @@ import {
 } from './game/progression.js';
 import { calculateRunScore, getTotalScore } from './game/scoring.js';
 import {
+  buildSegmentTimerBreakdown,
   commitRunSplits,
   computeLiveSplitHudMetrics,
   evaluateSplitComparison,
@@ -241,9 +242,23 @@ export function initApp() {
   };
 
   const renderModalForStatus = () => {
+    const segmentBreakdown =
+      status === 'paused'
+        ? buildSegmentTimerBreakdown({
+            elapsed: sim.elapsed,
+            splitTimes: sim.splitTimes,
+            splitNodes: sim.splitNodes,
+            levelAlembics: sim.level.alembics,
+            baselineRecord: getStageSplitRecord(splitStore, sim.level.index),
+            totalAlembics: sim.totalAlembics,
+            isPaused: true,
+          })
+        : (summary?.segmentBreakdown ?? null);
+
     renderStatusModal(modalLayer, {
       status,
       summary,
+      segmentBreakdown,
       currentStage: selectedStage,
       onResume: handlePauseToggle,
       onRestart: handleRestart,
@@ -875,6 +890,15 @@ export function initApp() {
             priorSplits,
             sim.totalAlembics
           );
+          const segmentBreakdown = buildSegmentTimerBreakdown({
+            elapsed: sim.elapsed,
+            splitTimes: sim.splitTimes,
+            splitNodes: sim.splitNodes,
+            levelAlembics: sim.level.alembics,
+            baselineRecord: priorSplits,
+            totalAlembics: sim.totalAlembics,
+            isPaused: false,
+          });
           splitStore = commitRunSplits(splitStore, sim.level.index, sim.splitTimes, true);
           saveSplitStore(getSafeStorage(), splitStore);
           const baseSummary = buildRunSummary(sim, nextBest);
@@ -889,7 +913,7 @@ export function initApp() {
           progress = nextProgress;
           saveProgress(getSafeStorage(), nextProgress);
           void recordBackendStageCleared(sim.level.index, sim.elapsed, runScore);
-          summary = { ...baseSummary, score: runScore, splitComparison };
+          summary = { ...baseSummary, score: runScore, splitComparison, segmentBreakdown };
           syncBodyState('victory');
         } else {
           const prevBest = progress.bestTimes[sim.level.index] ?? null;
@@ -900,6 +924,15 @@ export function initApp() {
             priorSplits,
             sim.totalAlembics
           );
+          const segmentBreakdown = buildSegmentTimerBreakdown({
+            elapsed: sim.elapsed,
+            splitTimes: sim.splitTimes,
+            splitNodes: sim.splitNodes,
+            levelAlembics: sim.level.alembics,
+            baselineRecord: priorSplits,
+            totalAlembics: sim.totalAlembics,
+            isPaused: false,
+          });
           splitStore = commitRunSplits(splitStore, sim.level.index, sim.splitTimes, false);
           saveSplitStore(getSafeStorage(), splitStore);
           const baseSummary = buildRunSummary(sim, prevBest);
@@ -908,7 +941,7 @@ export function initApp() {
           progress = nextProgress;
           saveProgress(getSafeStorage(), nextProgress);
           void recordBackendAttemptScore(runScore);
-          summary = { ...baseSummary, score: runScore, splitComparison };
+          summary = { ...baseSummary, score: runScore, splitComparison, segmentBreakdown };
           syncBodyState('defeat');
         }
       }

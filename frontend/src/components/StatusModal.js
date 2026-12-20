@@ -5,9 +5,126 @@ import { PHASE_PALETTE } from '../game/types.js';
 import { formatTime } from './GameHud.js';
 import { escapeHtml } from './dom.js';
 
+function renderSegmentTimerBreakdownHtml(breakdown, isPaused) {
+  if (!breakdown?.segments?.length) return '';
+
+  const badgesHtml = [
+    breakdown.sumOfBest !== null
+      ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-semibold bg-[#242012] text-[#F4D078] border border-[#6E5923]" title="Sum of Best Segments">SoB ${escapeHtml(formatSplitClock(breakdown.sumOfBest))}</span>`
+      : '',
+    breakdown.fastestDuration !== null
+      ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-semibold bg-[#132934] text-[#84EEFA] border border-[#2B6275]" title="Fastest Completed Segment">Best Seg ${escapeHtml(formatSplitClock(breakdown.fastestDuration))}</span>`
+      : '',
+    isPaused
+      ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-semibold bg-[#16222B] text-[#E6DEC8] border border-[#3C4F5C]">Run ${escapeHtml(formatSplitClock(breakdown.elapsed))}</span>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('');
+
+  const rowsHtml = breakdown.segments
+    .map((seg) => {
+      const pPal = seg.phase ? PHASE_PALETTE[seg.phase] : null;
+      const barColor =
+        seg.beatExistingGold || seg.isFirstGold
+          ? '#F4D078'
+          : pPal
+            ? pPal.fill
+            : seg.status === 'active'
+              ? '#68E3F2'
+              : '#4E616E';
+      const dotHtml =
+        seg.status === 'active'
+          ? '<span class="inline-block w-2 h-2 rounded-full shrink-0 bg-[#68E3F2] shadow-[0_0_6px_#68E3F2]"></span>'
+          : pPal
+            ? `<span class="inline-block w-2 h-2 rounded-full shrink-0" style="background-color: ${pPal.bright}"></span>`
+            : '<span class="inline-block w-2 h-2 rounded-full shrink-0 bg-[#40515C]"></span>';
+
+      const statusTag =
+        seg.status === 'active'
+          ? '<span class="ml-1 px-1 py-px rounded text-[8px] font-bold uppercase tracking-wider bg-[#123642] text-[#84EEFA]">LIVE</span>'
+          : seg.beatExistingGold
+            ? '<span class="ml-1 px-1 py-px rounded text-[8px] font-bold uppercase tracking-wider bg-[#3B2E12] text-[#F4D078]">GOLD</span>'
+            : seg.isFastest && seg.status === 'completed'
+              ? '<span class="ml-1 px-1 py-px rounded text-[8px] font-bold uppercase tracking-wider bg-[#182C38] text-[#A8EEF7]">FASTEST</span>'
+              : '';
+
+      const durStr = typeof seg.duration === 'number' ? formatSplitClock(seg.duration) : '—';
+      const pctStr = typeof seg.duration === 'number' ? `${seg.sharePct}%` : '—';
+      const deltaStr =
+        seg.status === 'pending'
+          ? seg.goldTarget !== null
+            ? `Goal ${formatSplitClock(seg.goldTarget)}`
+            : '—'
+          : seg.goldDelta !== null
+            ? `${seg.beatExistingGold ? '★ ' : ''}${formatSplitDelta(seg.goldDelta)}`
+            : seg.isFirstGold
+              ? '★ Gold'
+              : seg.goldTarget !== null
+                ? `Goal ${formatSplitClock(seg.goldTarget)}`
+                : '—';
+
+      const deltaColor =
+        seg.beatExistingGold || seg.isFirstGold
+          ? '#F4D078'
+          : seg.goldDelta !== null && seg.goldDelta > 0.005
+            ? '#FF9C8E'
+            : seg.status === 'active'
+              ? '#84EEFA'
+              : '#90A3AF';
+
+      return `
+        <div class="flex flex-col gap-0.5 min-w-0">
+          <div class="flex items-center justify-between gap-2 text-[11px]">
+            <div class="flex items-center gap-1.5 min-w-0">
+              ${dotHtml}
+              <span class="truncate text-[#DFD5C0] font-medium">${escapeHtml(seg.label)}</span>
+              ${statusTag}
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0 font-mono-tabular">
+              <span class="text-[10px] text-[#8396A3] w-7 text-right">${escapeHtml(pctStr)}</span>
+              <span class="text-[#F4EBD9] font-semibold w-14 text-right">${escapeHtml(durStr)}</span>
+              <span class="font-semibold w-16 text-right" style="color: ${deltaColor}">${escapeHtml(deltaStr)}</span>
+            </div>
+          </div>
+          <div class="h-1 w-full rounded-full bg-[#091015] overflow-hidden">
+            <div class="h-full rounded-full" style="width: ${seg.barPct}%; background-color: ${barColor}; opacity: ${
+              seg.status === 'pending' ? 0.25 : 0.88
+            }"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="mt-4 rounded-md border border-[#2A3B47] bg-[#0F1921] p-3" data-testid="segment-timer-breakdown">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+        <span class="text-[10px] font-semibold uppercase tracking-wider text-[#B6A78A]">
+          Segment Timer Breakdown
+        </span>
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${badgesHtml}
+        </div>
+      </div>
+      <div class="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wider text-[#728592] mb-1.5">
+        <span>Segment</span>
+        <div class="flex items-center gap-2.5 shrink-0">
+          <span class="w-7 text-right">Share</span>
+          <span class="w-14 text-right">Seg Time</span>
+          <span class="w-16 text-right">vs Gold</span>
+        </div>
+      </div>
+      <div class="flex flex-col gap-2">
+        ${rowsHtml}
+      </div>
+    </div>
+  `;
+}
+
 export function renderStatusModal(
   container,
-  { status, summary, currentStage, onResume, onRestart, onNextStage, onTitle }
+  { status, summary, segmentBreakdown, currentStage, onResume, onRestart, onNextStage, onTitle }
 ) {
   if (status !== 'paused' && status !== 'victory' && status !== 'defeat') {
     container.innerHTML = '';
@@ -147,6 +264,11 @@ export function renderStatusModal(
       </div>`
     : '';
 
+  const effectiveBreakdown = !isPaused
+    ? (summary?.segmentBreakdown ?? segmentBreakdown ?? null)
+    : (segmentBreakdown ?? null);
+  const segmentBreakdownHtml = renderSegmentTimerBreakdownHtml(effectiveBreakdown, isPaused);
+
   const primaryButtons = [
     isPaused
       ? `<button type="button" data-modal-resume="true" class="w-full py-3 px-5 rounded-md font-bold text-sm text-[#101820] bg-[#DEB972] hover:bg-[#ECCB88] transition-colors cursor-pointer whitespace-nowrap">Resume</button>`
@@ -173,7 +295,7 @@ export function renderStatusModal(
       aria-labelledby="status-modal-title"
     >
       <div
-        class="w-full ${splitRowsHtml ? 'max-w-lg' : 'max-w-md'} rounded-lg border border-[#8E7447] p-6 sm:p-7 animate-modal-enter"
+        class="w-full ${splitRowsHtml || segmentBreakdownHtml ? 'max-w-lg' : 'max-w-md'} max-h-[90vh] overflow-y-auto rounded-lg border border-[#8E7447] p-6 sm:p-7 animate-modal-enter"
         style="background-color: #131E27; box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65)"
       >
         <div class="flex flex-col items-center text-center">
@@ -187,6 +309,7 @@ export function renderStatusModal(
 
         ${statsHtml}
         ${splitRowsHtml}
+        ${segmentBreakdownHtml}
 
         <div class="mt-6 flex flex-col gap-2.5">
           ${primaryButtons}
