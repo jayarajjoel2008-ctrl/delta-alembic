@@ -63,6 +63,7 @@ import {
   stepSimulation,
 } from './game/physics.js';
 import { loadCandidateProfile, saveCandidateProfile } from './game/profile.js';
+import { buildRunPacingChartData } from './game/pacingChart.js';
 import {
   getAllTimeBestTotal,
   getHighestUnlockedStage,
@@ -1050,9 +1051,17 @@ export function initApp() {
             totalAlembics: sim.totalAlembics,
             isPaused: false,
           });
+          recordGhostSample(ghostRecorder, sim, true);
+          const pacingChartData = buildRunPacingChartData({
+            elapsed: sim.elapsed,
+            runFrames: ghostRecorder.frames,
+            pbGhost: activePbGhost,
+            splitTimes: sim.splitTimes,
+            baselineRecord: priorSplits,
+            splitNodes: sim.splitNodes,
+          });
           splitStore = commitRunSplits(splitStore, sim.level.index, sim.splitTimes, true);
           saveSplitStore(getSafeStorage(), splitStore);
-          recordGhostSample(ghostRecorder, sim, true);
           ghostStore = commitStagePbGhost(
             ghostStore,
             sim.level.index,
@@ -1092,6 +1101,7 @@ export function initApp() {
             score: runScore,
             splitComparison,
             segmentBreakdown,
+            pacingChartData,
             leaderboardRank: lbResult.rank,
             isStageRecord: lbResult.isNewRecord,
           };
@@ -1114,6 +1124,15 @@ export function initApp() {
             totalAlembics: sim.totalAlembics,
             isPaused: false,
           });
+          recordGhostSample(ghostRecorder, sim, true);
+          const pacingChartData = buildRunPacingChartData({
+            elapsed: sim.elapsed,
+            runFrames: ghostRecorder.frames,
+            pbGhost: activePbGhost,
+            splitTimes: sim.splitTimes,
+            baselineRecord: priorSplits,
+            splitNodes: sim.splitNodes,
+          });
           splitStore = commitRunSplits(splitStore, sim.level.index, sim.splitTimes, false);
           saveSplitStore(getSafeStorage(), splitStore);
           const baseSummary = buildRunSummary(sim, prevBest);
@@ -1122,7 +1141,13 @@ export function initApp() {
           progress = nextProgress;
           saveProgress(getSafeStorage(), nextProgress);
           void recordBackendAttemptScore(runScore);
-          summary = { ...baseSummary, score: runScore, splitComparison, segmentBreakdown };
+          summary = {
+            ...baseSummary,
+            score: runScore,
+            splitComparison,
+            segmentBreakdown,
+            pacingChartData,
+          };
           syncBodyState('defeat');
         }
       }

@@ -81,6 +81,12 @@ import {
 } from "./avatars.js";
 import { calculateRunScore, formatScore, getScoreGrade, getTotalScore } from "./scoring.js";
 import {
+  buildBaselineAreaPath,
+  buildRunPacingChartData,
+  buildSmoothCurvePath,
+  sampleSpeedAtTime
+} from "./pacingChart.js";
+import {
   buildSegmentTimerBreakdown,
   commitRunSplits,
   computeLiveSplitHudMetrics,
@@ -1799,4 +1805,53 @@ test("retro CRT scanline & phosphor bloom settings toggle cleanly, persist, and 
   assert.equal(restored.crtEnabled, true);
   assert.equal(restored.crtScanlineIntensity, 0.75);
   assert.equal(restored.crtBloomIntensity, 0.65);
+});
+
+test("speedrun pacing and velocity delta telemetry computes PB pace curves, ghost velocity deltas, and SVG paths", () => {
+  const runFrames = [
+    [0, 100, 500, 1, 1, 1, 0, 0],
+    [1, 300, 500, 1, 1, 1, 2, 0],
+    [2, 600, 500, 1, 1, 1, 4, 0],
+    [3, 900, 500, 1, 1, 1, 6, 0]
+  ];
+  const pbGhost = {
+    duration: 3.6,
+    frames: [
+      [0, 100, 500, 1, 1, 1, 0, 0],
+      [1.2, 280, 500, 1, 1, 1, 2, 0],
+      [2.4, 520, 500, 1, 1, 1, 4, 0],
+      [3.6, 820, 500, 1, 1, 1, 6, 0]
+    ]
+  };
+  const baselineRecord = {
+    pbTotalTime: 3.6,
+    pbSplits: [1.2, 2.4, 3.6],
+    goldSegments: [1.2, 1.2, 1.2]
+  };
+
+  assert.equal(Math.round(sampleSpeedAtTime(runFrames, 1.0)), 250);
+
+  const chart = buildRunPacingChartData({
+    elapsed: 3.0,
+    runFrames,
+    pbGhost,
+    splitTimes: [1.0, 2.0, 3.0],
+    baselineRecord,
+    splitNodes: LEVELS[0].alembics,
+    bucketCount: 12
+  });
+
+  assert.equal(chart.hasPbBaseline, true);
+  assert.equal(chart.hasPbGhost, true);
+  assert.equal(chart.points.length, 13);
+  assert.equal(chart.splitMarkers.length, 3);
+  assert.ok(chart.stats.finalPaceDelta < 0, "faster splits yield negative PB pace delta");
+  assert.ok(chart.stats.peakSpeed >= 250);
+  assert.ok(chart.points.some((p) => p.velocityDelta > 0), "faster run speed yields positive velocity delta vs PB ghost");
+
+  const coords = chart.points.map((p, idx) => ({ x: 40 + idx * 10, y: 80 - p.paceDelta * 10 }));
+  const lineD = buildSmoothCurvePath(coords);
+  const areaD = buildBaselineAreaPath(coords, 80);
+  assert.ok(lineD.startsWith("M ") && lineD.includes(" C "));
+  assert.ok(areaD.endsWith(" Z"));
 });

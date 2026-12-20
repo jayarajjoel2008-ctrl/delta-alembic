@@ -3,6 +3,7 @@ import { calculateRunScore, formatScore, getScoreGrade } from '../game/scoring.j
 import { formatSplitClock, formatSplitDelta } from '../game/splits.js';
 import { PHASE_PALETTE } from '../game/types.js';
 import { formatTime } from './GameHud.js';
+import { bindPacingDeltaChartEvents, renderPacingDeltaChartHtml } from './PacingDeltaChart.js';
 import { escapeHtml } from './dom.js';
 
 function renderSegmentTimerBreakdownHtml(breakdown, isPaused) {
@@ -279,6 +280,7 @@ export function renderStatusModal(
     ? (summary?.segmentBreakdown ?? segmentBreakdown ?? null)
     : (segmentBreakdown ?? null);
   const segmentBreakdownHtml = renderSegmentTimerBreakdownHtml(effectiveBreakdown, isPaused);
+  const pacingChartHtml = !isPaused ? renderPacingDeltaChartHtml(summary?.pacingChartData) : '';
 
   const crtEnabled = Boolean(settings?.crtEnabled);
   const pauseSettingsHtml = isPaused
@@ -339,7 +341,7 @@ export function renderStatusModal(
       aria-labelledby="status-modal-title"
     >
       <div
-        class="w-full ${splitRowsHtml || segmentBreakdownHtml ? 'max-w-lg' : 'max-w-md'} max-h-[90vh] overflow-y-auto rounded-lg border border-[#8E7447] p-6 sm:p-7 animate-modal-enter"
+        class="w-full ${splitRowsHtml || segmentBreakdownHtml || pacingChartHtml ? 'max-w-xl' : 'max-w-md'} max-h-[90vh] overflow-y-auto rounded-lg border border-[#8E7447] p-6 sm:p-7 animate-modal-enter"
         style="background-color: #131E27; box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65)"
       >
         <div class="flex flex-col items-center text-center">
@@ -353,6 +355,7 @@ export function renderStatusModal(
         </div>
 
         ${statsHtml}
+        ${pacingChartHtml}
         ${splitRowsHtml}
         ${segmentBreakdownHtml}
         ${pauseSettingsHtml}
@@ -416,4 +419,7 @@ export function renderStatusModal(
       onOpenSettings();
     }
   });
+  if (!isPaused && summary?.pacingChartData) {
+    bindPacingDeltaChartEvents(container, summary.pacingChartData);
+  }
 }
