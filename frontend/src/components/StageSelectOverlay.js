@@ -124,7 +124,7 @@ function buildBriefingInnerHtml(lvl, clearedSet, bestTimes, highestUnlockedStage
 
 export function renderStageSelectOverlay(
   container,
-  { clearedStages, bestTimes, highestUnlockedStage, allTimeBest, onLaunchStage, onBack }
+  { clearedStages, bestTimes, highestUnlockedStage, allTimeBest, onLaunchStage, onBack, onOpenLeaderboard }
 ) {
   const clearedSet = new Set(clearedStages);
   let inspectedIdx = Math.min(highestUnlockedStage, LEVELS.length - 1);
@@ -400,7 +400,14 @@ export function renderStageSelectOverlay(
           </p>
         </div>
 
-        <div class="flex items-center gap-5 text-right">
+        <div class="flex items-center gap-4 text-right">
+          <button
+            type="button"
+            data-stages-leaderboard="true"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-[#5D523E] bg-[#14202A]/90 hover:bg-[#1E2E3B] hover:border-[#C9A463] text-xs font-semibold uppercase tracking-wider text-[#F2D99A] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#84EEFA]"
+          >
+            Leaderboard
+          </button>
           <div class="hidden sm:flex flex-col items-end">
             <span class="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#B6A78A]">
               ${allTimeBest !== null ? 'All-Time Best' : 'Route Progress'}
@@ -518,6 +525,13 @@ export function renderStageSelectOverlay(
   container.querySelector('[data-stages-back]')?.addEventListener('click', (e) => {
     e.currentTarget.blur();
     onBack();
+  });
+
+  container.querySelector('[data-stages-leaderboard]')?.addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    if (typeof onOpenLeaderboard === 'function') {
+      onOpenLeaderboard(inspectedIdx);
+    }
   });
 
   container.querySelectorAll('[data-node-wrap]').forEach((wrap) => {

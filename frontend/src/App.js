@@ -8,6 +8,7 @@ import {
   mountGameHud,
 } from './components/GameHud.js';
 import { applyHeatAberrationDom, getHeatAberrationRefs } from './components/HeatAberrationOverlay.js';
+import { renderLeaderboardModal } from './components/LeaderboardModal.js';
 import { applyCursorDom, initPhaseCursor } from './components/PhaseCursor.js';
 import { renderProfileSetupOverlay } from './components/ProfileSetupOverlay.js';
 import { renderStageSelectOverlay } from './components/StageSelectOverlay.js';
@@ -45,6 +46,11 @@ import {
   stepPhaseRingSpring,
   stepPhaseShiftEffects,
 } from './game/hudSpring.js';
+import {
+  loadLeaderboard,
+  recordLeaderboardRun,
+  saveLeaderboard,
+} from './game/leaderboard.js';
 import { LEVELS } from './game/levels.js';
 import { ParticlePool } from './game/particles.js';
 import {
@@ -127,6 +133,11 @@ export function initApp() {
   let progress = loadProgress(storage, LEVELS.length);
   let splitStore = loadSplitStore(storage, LEVELS.length);
   let ghostStore = loadGhostStore(storage, LEVELS.length);
+  let leaderboard = loadLeaderboard(storage, LEVELS.length);
+  let leaderboardOpen = false;
+  let leaderboardStageIdx = initialStage;
+  const leaderboardLayer = document.createElement('div');
+  modalLayer.parentElement?.appendChild(leaderboardLayer);
   let candidateProfile = loadCandidateProfile(storage);
   const highestInitial = getHighestUnlockedStage(progress.clearedStages, LEVELS.length);
   let initialStage = highestInitial;
@@ -222,6 +233,7 @@ export function initApp() {
         totalStages: LEVELS.length,
         onStart: handleOpenStageSelect,
         onEditProfile: () => handleOpenProfileEdit('title'),
+        onOpenLeaderboard: () => handleOpenLeaderboard(selectedStage),
       });
     } else if (status === 'stages') {
       renderStageSelectOverlay(overlayLayer, {
@@ -231,6 +243,7 @@ export function initApp() {
         allTimeBest,
         onLaunchStage: handleLaunchStage,
         onBack: handleBackToTitle,
+        onOpenLeaderboard: (stageIdx) => handleOpenLeaderboard(stageIdx),
       });
     } else {
       overlayLayer.innerHTML = '';
@@ -281,8 +294,33 @@ export function initApp() {
       onRestart: handleRestart,
       onNextStage: handleNextStage,
       onTitle: handleReturnToStages,
+      onOpenLeaderboard: (stageIdx) => handleOpenLeaderboard(stageIdx),
     });
   };
+
+  const renderLeaderboardView = () => {
+    renderLeaderboardModal(leaderboardLayer, {
+      open: leaderboardOpen,
+      leaderboard,
+      splitStore,
+      initialStage: leaderboardStageIdx,
+      onSelectStage: (nextIdx) => {
+        leaderboardStageIdx = nextIdx;
+      },
+      onClose: handleCloseLeaderboard,
+    });
+  };
+
+  function handleOpenLeaderboard(stageIdx = selectedStage) {
+    leaderboardStageIdx = Math.max(0, Math.min(LEVELS.length - 1, stageIdx));
+    leaderboardOpen = true;
+    renderLeaderboardView();
+  }
+
+  function handleCloseLeaderboard() {
+    leaderboardOpen = false;
+    renderLeaderboardView();
+  }
 
   const syncBodyState = (nextStatus) => {
     status = nextStatus;
@@ -506,6 +544,13 @@ export function initApp() {
       return;
     }
     const code = e.code;
+    if (leaderboardOpen) {
+      if (code === 'Escape' && !e.repeat) {
+        e.preventDefault();
+        handleCloseLeaderboard();
+      }
+      return;
+    }
     if (status === 'landing') return;
     if (status === 'profile-setup') {
       if (code === 'Escape' && !e.repeat) handleBackFromProfile();
@@ -938,6 +983,20 @@ export function initApp() {
           activePbGhost = getStagePbGhost(ghostStore, sim.level.index);
           const baseSummary = buildRunSummary(sim, nextBest);
           const runScore = calculateRunScore(baseSummary);
+          const lbResult = recordLeaderboardRun(leaderboard, {
+            stageIndex: sim.level.index,
+            elapsed: sim.elapsed,
+            splitTimes: sim.splitTimes,
+            splitNodes: sim.splitNodes,
+            score: runScore,
+            peakHeat: sim.player.peakHeat,
+            integrity: sim.player.integrity,
+            candidateName: candidateProfile?.nickname ?? 'Alchemist',
+            avatar: candidateProfile?.avatar ?? null,
+            recordedAt: Date.now(),
+          });
+          leaderboard = lbResult.board;
+          saveLeaderboard(getSafeStorage(), leaderboard);
           const nextProgress = recordStageCleared(
             progress,
             sim.level.index,
@@ -948,7 +1007,14 @@ export function initApp() {
           progress = nextProgress;
           saveProgress(getSafeStorage(), nextProgress);
           void recordBackendStageCleared(sim.level.index, sim.elapsed, runScore);
-          summary = { ...baseSummary, score: runScore, splitComparison, segmentBreakdown };
+          summary = {
+            ...baseSummary,
+            score: runScore,
+            splitComparison,
+            segmentBreakdown,
+            leaderboardRank: lbResult.rank,
+            isStageRecord: lbResult.isNewRecord,
+          };
           syncBodyState('victory');
         } else {
           const prevBest = progress.bestTimes[sim.level.index] ?? null;

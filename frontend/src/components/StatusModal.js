@@ -124,7 +124,7 @@ function renderSegmentTimerBreakdownHtml(breakdown, isPaused) {
 
 export function renderStatusModal(
   container,
-  { status, summary, segmentBreakdown, currentStage, onResume, onRestart, onNextStage, onTitle }
+  { status, summary, segmentBreakdown, currentStage, onResume, onRestart, onNextStage, onTitle, onOpenLeaderboard }
 ) {
   if (status !== 'paused' && status !== 'victory' && status !== 'defeat') {
     container.innerHTML = '';
@@ -164,6 +164,17 @@ export function renderStatusModal(
         : calculateRunScore(summary)
       : 0;
   const grade = !isPaused && summary ? getScoreGrade(runScore, summary.outcome) : '';
+
+  const rankBannerHtml =
+    isVictory && summary?.leaderboardRank
+      ? `<div class="mt-2.5 inline-flex items-center gap-2 px-3 py-1 rounded-full border ${
+          summary.isStageRecord
+            ? 'bg-[#3B2E12] border-[#C9A463] text-[#F4D078]'
+            : 'bg-[#122B36] border-[#2C6475] text-[#84EEFA]'
+        } text-[11px] font-bold uppercase tracking-wider" data-testid="run-leaderboard-rank">
+          ${summary.isStageRecord ? '★ Stage Record · Rank #1' : `Leaderboard Rank #${summary.leaderboardRank}`}
+        </div>`
+      : '';
 
   const statsHtml =
     !isPaused && summary
@@ -304,6 +315,7 @@ export function renderStatusModal(
             class="font-display text-3xl font-bold tracking-wide"
             style="color: ${isVictory ? '#F2D086' : isPaused ? '#F4EBD9' : '#F48C82'}"
           >${escapeHtml(heading)}</h2>
+          ${rankBannerHtml}
           <p class="mt-2 text-sm text-[#BAC7CF] leading-relaxed">${escapeHtml(subtitle)}</p>
         </div>
 
@@ -315,6 +327,13 @@ export function renderStatusModal(
           ${primaryButtons}
           <div class="flex items-center gap-2.5">
             ${secondaryRestart}
+            <button
+              type="button"
+              data-modal-leaderboard="true"
+              class="flex-1 py-2.5 px-4 rounded-md font-semibold text-sm text-[#F2D99A] bg-[#18242E] hover:bg-[#233442] border border-[#5D523E] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Leaderboard
+            </button>
             <button
               type="button"
               data-modal-stages="true"
@@ -345,5 +364,11 @@ export function renderStatusModal(
   container.querySelector('[data-modal-stages]')?.addEventListener('click', (e) => {
     e.currentTarget.blur();
     onTitle();
+  });
+  container.querySelector('[data-modal-leaderboard]')?.addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    if (typeof onOpenLeaderboard === 'function') {
+      onOpenLeaderboard(currentStage);
+    }
   });
 }

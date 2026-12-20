@@ -15,6 +15,7 @@ export function renderTitleOverlay(
     totalStages,
     onStart,
     onEditProfile,
+    onOpenLeaderboard,
   }
 ) {
   const phasePal = candidateProfile ? PHASE_PALETTE[candidateProfile.affinityPhase] : null;
@@ -94,13 +95,22 @@ export function renderTitleOverlay(
 
         ${candidateBlock}
 
-        <button
-          type="button"
-          data-start="true"
-          class="mt-6 px-12 py-3.5 text-base font-bold tracking-wider uppercase text-[#101820] bg-[#DEB972] hover:bg-[#ECCB88] active:scale-[0.98] rounded-md border border-[#F5DFB0] shadow-[0_10px_30px_rgba(0,0,0,0.52)] transition-transform transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#84EEFA]"
-        >
-          Start
-        </button>
+        <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            data-start="true"
+            class="px-12 py-3.5 text-base font-bold tracking-wider uppercase text-[#101820] bg-[#DEB972] hover:bg-[#ECCB88] active:scale-[0.98] rounded-md border border-[#F5DFB0] shadow-[0_10px_30px_rgba(0,0,0,0.52)] transition-transform transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#84EEFA]"
+          >
+            Start
+          </button>
+          <button
+            type="button"
+            data-open-leaderboard="true"
+            class="px-5 py-3.5 text-sm font-bold tracking-wider uppercase text-[#E5DEC9] bg-[#16232E]/90 hover:bg-[#1F3140] hover:border-[#C9A463] rounded-md border border-[#4D6170] shadow-[0_10px_24px_rgba(0,0,0,0.45)] transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#84EEFA]"
+          >
+            Leaderboard
+          </button>
+        </div>
 
         <div class="mt-5 flex flex-wrap items-center justify-center gap-3">
           <div
@@ -149,5 +159,12 @@ export function renderTitleOverlay(
   container.querySelector('[data-edit-candidate]')?.addEventListener('click', (e) => {
     e.currentTarget.blur();
     onEditProfile();
+  });
+
+  container.querySelector('[data-open-leaderboard]')?.addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    if (typeof onOpenLeaderboard === 'function') {
+      onOpenLeaderboard();
+    }
   });
 }

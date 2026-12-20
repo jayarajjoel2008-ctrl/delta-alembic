@@ -1,5 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {
+  createEmptyLeaderboard,
+  getLeaderboardOverview,
+  getStageLeaderboard,
+  LEADERBOARD_MAX_ENTRIES_PER_STAGE,
+  loadLeaderboard,
+  recordLeaderboardRun,
+  saveLeaderboard
+} from "./leaderboard.js";
 import { LEVELS } from "./levels.js";
 import {
   buildHudSnapshot,
@@ -1532,4 +1541,83 @@ test("personal-best ghost replay system records keyframes, retains faster runs, 
   const restored = loadGhostStore(mockStorage, 10);
   assert.equal(getStagePbGhost(restored, 0).duration, saved.duration);
   assert.equal(getStagePbGhost(restored, 0).frames.length, saved.frames.length);
+});
+
+test("local speedrun leaderboard records, ranks, caps top stage clears with splits, and persists cleanly", () => {
+  let board = createEmptyLeaderboard();
+
+  const slow = recordLeaderboardRun(board, {
+    stageIndex: 0,
+    elapsed: 24.5,
+    splitTimes: [7.0, 15.2, 24.5],
+    splitNodes: LEVELS[0].alembics,
+    score: 1850,
+    peakHeat: 42,
+    integrity: 3,
+    candidateName: "Mina",
+    recordedAt: 1000
+  });
+  board = slow.board;
+  assert.equal(slow.rank, 1);
+  assert.equal(slow.isNewRecord, true);
+
+  const fast = recordLeaderboardRun(board, {
+    stageIndex: 0,
+    elapsed: 19.2,
+    splitTimes: [5.5, 12.0, 19.2],
+    splitNodes: LEVELS[0].alembics,
+    score: 2140,
+    peakHeat: 35,
+    integrity: 3,
+    candidateName: "Akane",
+    recordedAt: 2000
+  });
+  board = fast.board;
+  assert.equal(fast.rank, 1, "faster completion time takes rank #1");
+  assert.equal(fast.isNewRecord, true);
+
+  const stageRows = getStageLeaderboard(board, 0);
+  assert.equal(stageRows.length, 2);
+  assert.equal(stageRows[0].candidateName, "Akane");
+  assert.deepEqual(stageRows[0].segments.map((s) => Math.round(s * 10) / 10), [5.5, 6.5, 7.2]);
+
+  // Fill beyond max top-10 capacity and ensure slowest overflow run is pruned cleanly
+  for (let i = 0; i < 12; i++) {
+    board = recordLeaderboardRun(board, {
+      stageIndex: 0,
+      elapsed: 21.0 + i,
+      splitTimes: [6.0, 13.0, 21.0 + i],
+      score: 1900,
+      candidateName: `Runner-${i}`,
+      recordedAt: 3000 + i
+    }).board;
+  }
+  const capped = getStageLeaderboard(board, 0);
+  assert.equal(capped.length, LEADERBOARD_MAX_ENTRIES_PER_STAGE);
+  assert.equal(capped[0].elapsed, 19.2);
+
+  // Sum of stage records returns aggregate only when all stages have at least one record
+  assert.equal(getLeaderboardOverview(board, LEVELS.length).sumOfStageRecords, null);
+  for (let s = 1; s < LEVELS.length; s++) {
+    board = recordLeaderboardRun(board, {
+      stageIndex: s,
+      elapsed: 20 + s,
+      splitTimes: [6, 12, 20 + s],
+      score: 2000
+    }).board;
+  }
+  const overview = getLeaderboardOverview(board, LEVELS.length);
+  assert.equal(overview.clearedWithRecords, LEVELS.length);
+  assert.ok(overview.sumOfStageRecords > 0);
+
+  // Persistence round-trip
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, v)
+  };
+  saveLeaderboard(mockStorage, board);
+  const restored = loadLeaderboard(mockStorage, LEVELS.length);
+  assert.equal(getStageLeaderboard(restored, 0)[0].candidateName, "Akane");
+  assert.equal(getStageLeaderboard(restored, 0)[0].splitTimes.length, 3);
 });
