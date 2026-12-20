@@ -67,6 +67,12 @@ import {
   getPurificationPalette
 } from "./particles.js";
 import {
+  computePhaseTransitionSweep,
+  getPhaseAcousticProfile,
+  PHASE_ACOUSTIC_PROFILES,
+  SoundEngine
+} from "./audio.js";
+import {
   ANIME_AVATARS,
   renderAnimePresetSvg,
   renderAvatarHtml,
@@ -1620,4 +1626,88 @@ test("local speedrun leaderboard records, ranks, caps top stage clears with spli
   const restored = loadLeaderboard(mockStorage, LEVELS.length);
   assert.equal(getStageLeaderboard(restored, 0)[0].candidateName, "Akane");
   assert.equal(getStageLeaderboard(restored, 0)[0].splitTimes.length, 3);
+});
+
+test("SoundEngine applies distinct acoustic resonance frequencies and filter sweeps across red, amber, and cyan phases", () => {
+  const redProf = getPhaseAcousticProfile("red");
+  const amberProf = getPhaseAcousticProfile("amber");
+  const cyanProf = getPhaseAcousticProfile("cyan");
+
+  assert.equal(Object.keys(PHASE_ACOUSTIC_PROFILES).length, 3);
+  assert.ok(redProf.fundamentalHz < amberProf.fundamentalHz && amberProf.fundamentalHz < cyanProf.fundamentalHz);
+  assert.ok(redProf.filterPeakHz < amberProf.filterPeakHz && amberProf.filterPeakHz < cyanProf.filterPeakHz);
+  assert.notEqual(redProf.filterType, cyanProf.filterType);
+
+  const ascSweep = computePhaseTransitionSweep("red", "cyan");
+  const descSweep = computePhaseTransitionSweep("cyan", "red");
+  assert.equal(ascSweep.ascending, true);
+  assert.equal(descSweep.ascending, false);
+  assert.ok(descSweep.startPitchHz > ascSweep.startPitchHz, "transition starting pitch reflects source phase");
+
+  // Verify mock Web Audio synthesis graph wires dual oscillators + sweeping BiquadFilter cleanly
+  const makeAudioParam = (initial = 0) => {
+    const calls = [];
+    return {
+      value: initial,
+      calls,
+      setValueAtTime: (v, t) => calls.push(["set", v, t]),
+      linearRampToValueAtTime: (v, t) => calls.push(["linear", v, t]),
+      exponentialRampToValueAtTime: (v, t) => calls.push(["exp", v, t]),
+      setTargetAtTime: (v, t, c) => calls.push(["target", v, t, c])
+    };
+  };
+
+  const createdFilters = [];
+  const createdOscs = [];
+  const mockCtx = {
+    currentTime: 1.5,
+    destination: { kind: "destination" },
+    createOscillator: () => {
+      const osc = {
+        type: "sine",
+        frequency: makeAudioParam(440),
+        connect: () => {},
+        start: () => {},
+        stop: () => {}
+      };
+      createdOscs.push(osc);
+      return osc;
+    },
+    createBiquadFilter: () => {
+      const filter = {
+        type: "lowpass",
+        frequency: makeAudioParam(1000),
+        Q: makeAudioParam(1),
+        connect: () => {}
+      };
+      createdFilters.push(filter);
+      return filter;
+    },
+    createGain: () => ({
+      gain: makeAudioParam(1),
+      connect: () => {}
+    })
+  };
+
+  const engine = new SoundEngine();
+  for (const [fromP, toP] of [
+    ["cyan", "red"],
+    ["red", "amber"],
+    ["amber", "cyan"]
+  ]) {
+    const filterIdxBefore = createdFilters.length;
+    const oscIdxBefore = createdOscs.length;
+    const sweep = engine.playPhaseChime(mockCtx, toP, fromP);
+    const prof = getPhaseAcousticProfile(toP);
+
+    assert.equal(sweep.targetPhase, toP);
+    assert.equal(createdFilters.length, filterIdxBefore + 1);
+    assert.equal(createdOscs.length, oscIdxBefore + 2, "each phase switch uses dual harmonic oscillators");
+
+    const fNode = createdFilters[filterIdxBefore];
+    assert.equal(fNode.type, prof.filterType);
+    assert.equal(fNode.Q.calls[0][1], prof.filterQ);
+    assert.ok(fNode.frequency.calls.some((c) => c[0] === "exp" && c[1] === prof.filterPeakHz));
+    assert.ok(fNode.frequency.calls.some((c) => c[0] === "exp" && c[1] === prof.filterEndHz));
+  }
 });

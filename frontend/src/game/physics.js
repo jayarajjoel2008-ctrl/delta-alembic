@@ -555,7 +555,8 @@ function advancePhases(sim, dt, events, silent) {
         y: sim.player.y + sim.player.h / 2,
         playerX: sim.player.x + sim.player.w / 2,
         playerY: sim.player.y + sim.player.h / 2,
-        phase: sim.activePhase
+        phase: sim.activePhase,
+        fromPhase: prevPhase
       });
     }
   }

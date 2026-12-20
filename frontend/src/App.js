@@ -922,7 +922,8 @@ export function initApp() {
       sound.updateCondenseHum(
         Boolean(activeNode && sim.outcome === 'none'),
         activeNode ? activeNode.purity / 100 : 0,
-        Boolean(activeNode?.inPhaseMatch)
+        Boolean(activeNode?.inPhaseMatch),
+        sim.activePhase
       );
 
       spawnAmbientParticles(sim, particles, rawDt);

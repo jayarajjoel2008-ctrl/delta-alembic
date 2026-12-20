@@ -1,9 +1,103 @@
+const PHASE_ACOUSTIC_PROFILES = {
+  red: {
+    phase: "red",
+    fundamentalHz: 220,
+    harmonicHz: 329.63,
+    sweepStartHz: 196,
+    sweepEndHz: 293.66,
+    oscType: "sawtooth",
+    subOscType: "triangle",
+    filterType: "lowpass",
+    filterStartHz: 360,
+    filterPeakHz: 1480,
+    filterEndHz: 520,
+    filterQ: 5.8,
+    duration: 0.34,
+    gain: 0.055,
+    humCenterHz: 780,
+    humQ: 3.4
+  },
+  amber: {
+    phase: "amber",
+    fundamentalHz: 329.63,
+    harmonicHz: 493.88,
+    sweepStartHz: 293.66,
+    sweepEndHz: 392,
+    oscType: "triangle",
+    subOscType: "sawtooth",
+    filterType: "bandpass",
+    filterStartHz: 620,
+    filterPeakHz: 2240,
+    filterEndHz: 980,
+    filterQ: 4.5,
+    duration: 0.32,
+    gain: 0.052,
+    humCenterHz: 1320,
+    humQ: 2.8
+  },
+  cyan: {
+    phase: "cyan",
+    fundamentalHz: 440,
+    harmonicHz: 659.25,
+    sweepStartHz: 415.3,
+    sweepEndHz: 523.25,
+    oscType: "sine",
+    subOscType: "triangle",
+    filterType: "bandpass",
+    filterStartHz: 1120,
+    filterPeakHz: 3750,
+    filterEndHz: 1860,
+    filterQ: 6.4,
+    duration: 0.36,
+    gain: 0.05,
+    humCenterHz: 2150,
+    humQ: 3.8
+  }
+};
+
+function getPhaseAcousticProfile(phase) {
+  return PHASE_ACOUSTIC_PROFILES[phase] ?? PHASE_ACOUSTIC_PROFILES.cyan;
+}
+
+/**
+ * Computes sweep trajectory parameters when transitioning between two phases so
+ * descending switches (e.g. cyan -> red) and ascending switches (e.g. red -> cyan)
+ * shape their initial pitch bend and filter sweep direction naturally.
+ */
+function computePhaseTransitionSweep(fromPhase, toPhase) {
+  const target = getPhaseAcousticProfile(toPhase);
+  const prev = fromPhase && PHASE_ACOUSTIC_PROFILES[fromPhase] ? PHASE_ACOUSTIC_PROFILES[fromPhase] : null;
+  const ascending = !prev || target.fundamentalHz >= prev.fundamentalHz;
+  const startPitchHz = prev
+    ? Math.max(80, prev.fundamentalHz * 0.65 + target.sweepStartHz * 0.35)
+    : target.sweepStartHz;
+  const startFilterHz = prev
+    ? Math.max(120, prev.filterEndHz * 0.5 + target.filterStartHz * 0.5)
+    : target.filterStartHz;
+  return {
+    targetPhase: target.phase,
+    fromPhase: prev ? prev.phase : null,
+    ascending,
+    startPitchHz,
+    endPitchHz: target.fundamentalHz,
+    harmonicHz: target.harmonicHz,
+    startFilterHz,
+    peakFilterHz: target.filterPeakHz,
+    endFilterHz: target.filterEndHz,
+    filterType: target.filterType,
+    filterQ: target.filterQ,
+    duration: target.duration
+  };
+}
+
 class SoundEngine {
   ctx = null;
   muted = false;
   condenseOsc = null;
+  condenseFilter = null;
   condenseGain = null;
   lastHumTarget = 0;
+  lastPhase = null;
   isMuted() {
     return this.muted;
   }
@@ -42,7 +136,7 @@ class SoundEngine {
     }
     this.lastHumTarget = 0;
   }
-  updateCondenseHum(active, purityRatio, matched) {
+  updateCondenseHum(active, purityRatio, matched, activePhase = null) {
     if (this.muted || !active) {
       if (this.lastHumTarget > 0) {
         this.silenceLoops();
@@ -51,20 +145,34 @@ class SoundEngine {
     }
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (!this.condenseOsc || !this.condenseGain) {
+    if (!this.condenseOsc || !this.condenseGain || !this.condenseFilter) {
       const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
       const gain = ctx.createGain();
       osc.type = "triangle";
+      filter.type = "lowpass";
+      filter.frequency.value = 1800;
+      filter.Q.value = 2.2;
       gain.gain.value = 0;
-      osc.connect(gain);
+      osc.connect(filter);
+      filter.connect(gain);
       gain.connect(ctx.destination);
       osc.start();
       this.condenseOsc = osc;
+      this.condenseFilter = filter;
       this.condenseGain = gain;
     }
+    const profile = getPhaseAcousticProfile(activePhase ?? this.lastPhase ?? "cyan");
     const baseFreq = matched ? 260 + purityRatio * 300 : 165 + purityRatio * 140;
     this.condenseOsc.type = matched ? "triangle" : "sawtooth";
     this.condenseOsc.frequency.setTargetAtTime(baseFreq, ctx.currentTime, 0.04);
+    this.condenseFilter.type = "lowpass";
+    this.condenseFilter.frequency.setTargetAtTime(
+      profile.humCenterHz + purityRatio * 900,
+      ctx.currentTime,
+      0.05
+    );
+    this.condenseFilter.Q.setTargetAtTime(matched ? profile.humQ : 1.6, ctx.currentTime, 0.05);
     this.condenseGain.gain.setTargetAtTime(matched ? 0.055 : 0.04, ctx.currentTime, 0.04);
     this.lastHumTarget = 1;
   }
@@ -91,10 +199,11 @@ class SoundEngine {
           this.chord(ctx, [523.25, 659.25, 783.99, 1046.5], 0.38, "triangle", 0.075);
           break;
         case "phase_warning":
-          this.tone(ctx, 560, 620, 0.08, "sine", 0.045, 0.02);
+          this.playPhaseWarning(ctx, ev.phase ?? "cyan");
           break;
         case "phase_switch":
-          this.playPhaseChime(ctx, ev.phase ?? "cyan");
+          this.playPhaseChime(ctx, ev.phase ?? "cyan", ev.fromPhase ?? this.lastPhase);
+          this.lastPhase = ev.phase ?? "cyan";
           break;
         case "barrier_scorch":
           this.tone(ctx, 190, 95, 0.16, "sawtooth", 0.09, 0.05);
@@ -125,9 +234,77 @@ class SoundEngine {
       }
     }
   }
-  playPhaseChime(ctx, phase) {
-    const freq = phase === "cyan" ? 440 : phase === "amber" ? 370 : 311.13;
-    this.tone(ctx, freq, freq * 1.12, 0.14, "triangle", 0.05, 0);
+  playPhaseWarning(ctx, targetPhase) {
+    const profile = getPhaseAcousticProfile(targetPhase);
+    const now = ctx.currentTime;
+    const dur = 0.11;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(profile.fundamentalHz * 1.25, now);
+    osc.frequency.exponentialRampToValueAtTime(profile.fundamentalHz * 1.42, now + dur);
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(profile.filterPeakHz * 0.72, now);
+    filter.frequency.exponentialRampToValueAtTime(profile.filterPeakHz, now + dur);
+    filter.Q.value = Math.max(2.5, profile.filterQ * 0.75);
+    gain.gain.setValueAtTime(0.036, now);
+    gain.gain.exponentialRampToValueAtTime(1e-4, now + dur);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+  /**
+   * Synthesizes a phase-switch resonance sweep using dual phase-tuned oscillators
+   * routed through a sweeping resonant BiquadFilter tailored to red, amber, or cyan.
+   */
+  playPhaseChime(ctx, phase, fromPhase = null) {
+    const profile = getPhaseAcousticProfile(phase);
+    const sweep = computePhaseTransitionSweep(fromPhase, phase);
+    const now = ctx.currentTime;
+    const dur = sweep.duration;
+    const peakTime = now + dur * 0.28;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = sweep.filterType;
+    filter.Q.setValueAtTime(sweep.filterQ, now);
+    filter.frequency.setValueAtTime(Math.max(40, sweep.startFilterHz), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(80, sweep.peakFilterHz), peakTime);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(60, sweep.endFilterHz), now + dur);
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.002, now);
+    masterGain.gain.linearRampToValueAtTime(profile.gain, now + 0.025);
+    masterGain.gain.exponentialRampToValueAtTime(1e-4, now + dur);
+
+    // Primary resonant fundamental oscillator with transition pitch bend
+    const oscPrimary = ctx.createOscillator();
+    oscPrimary.type = profile.oscType;
+    oscPrimary.frequency.setValueAtTime(Math.max(40, sweep.startPitchHz), now);
+    oscPrimary.frequency.exponentialRampToValueAtTime(Math.max(40, sweep.endPitchHz), now + dur * 0.36);
+
+    // Harmonic fifth / formant partial oscillator for rich crystalline or brass body
+    const oscHarmonic = ctx.createOscillator();
+    const harmonicGain = ctx.createGain();
+    oscHarmonic.type = profile.subOscType;
+    oscHarmonic.frequency.setValueAtTime(Math.max(60, sweep.harmonicHz * 0.94), now);
+    oscHarmonic.frequency.exponentialRampToValueAtTime(Math.max(60, sweep.harmonicHz), now + dur * 0.45);
+    harmonicGain.gain.setValueAtTime(0.45, now);
+
+    oscPrimary.connect(filter);
+    oscHarmonic.connect(harmonicGain);
+    harmonicGain.connect(filter);
+    filter.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    oscPrimary.start(now);
+    oscHarmonic.start(now);
+    oscPrimary.stop(now + dur + 0.025);
+    oscHarmonic.stop(now + dur + 0.025);
+
+    return sweep;
   }
   tone(ctx, startFreq, endFreq, duration, type, volume, jitter) {
     const now = ctx.currentTime;
@@ -184,6 +361,10 @@ class SoundEngine {
     source.stop(now + duration + 0.02);
   }
 }
+
 export {
-  SoundEngine
+  PHASE_ACOUSTIC_PROFILES,
+  SoundEngine,
+  computePhaseTransitionSweep,
+  getPhaseAcousticProfile
 };
