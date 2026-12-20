@@ -33,6 +33,18 @@ import {
 } from "./renderer.js";
 import { createCursorState, resolveCursorPhase, stepCursorState } from "./cursorState.js";
 import {
+  commitStagePbGhost,
+  createEmptyGhostPose,
+  createEmptyGhostStore,
+  createGhostRecorder,
+  GHOST_POST_FINISH_FADE,
+  getStagePbGhost,
+  loadGhostStore,
+  recordGhostSample,
+  sampleGhostPoseAtTime,
+  saveGhostStore
+} from "./ghostReplay.js";
+import {
   createPhaseRingSpring,
   createPhaseShiftEffects,
   HUD_PHASE_SPARK_COUNT,
@@ -1464,4 +1476,60 @@ test("speedrun segment timer breakdown builds mid-run pause and post-run summary
     summaryBreakdown.segments.reduce((sum, s) => sum + s.sharePct, 0),
     100
   );
+});
+
+test("personal-best ghost replay system records keyframes, retains faster runs, interpolates playback, and fades after finish", () => {
+  const sim = createSimulationState(LEVELS[0]);
+  const recorder = createGhostRecorder();
+  const rightInput = { ...createIdleInput(), right: true };
+
+  // Record 20 frames across ~1.0s of movement
+  recordGhostSample(recorder, sim, true);
+  for (let i = 0; i < 60; i++) {
+    stepSimulation(sim, rightInput, 1 / 60, false);
+    recordGhostSample(recorder, sim, false);
+  }
+  recordGhostSample(recorder, sim, true);
+
+  assert.ok(recorder.frames.length >= 18 && recorder.frames.length <= 26, `expected ~20Hz sampling, got ${recorder.frames.length}`);
+  assert.equal(recorder.frames[0][0], 0);
+  const startX = recorder.frames[0][1];
+  const endX = recorder.frames[recorder.frames.length - 1][1];
+  assert.ok(endX > startX + 80, "ghost frames track player progression accurately");
+
+  // Save PB ghost and ensure slower clear does NOT overwrite faster PB
+  let store = createEmptyGhostStore();
+  store = commitStagePbGhost(store, 0, sim.elapsed, recorder.frames);
+  const saved = getStagePbGhost(store, 0);
+  assert.ok(saved && saved.duration > 0.9);
+
+  const slowerFrames = [[0, 10, 10, 1, 1, 1, 0, 0], [5.0, 20, 20, 1, 1, 1, 0, 0]];
+  store = commitStagePbGhost(store, 0, 5.0, slowerFrames);
+  assert.equal(getStagePbGhost(store, 0).frames.length, saved.frames.length, "slower run must preserve faster PB ghost");
+
+  // Smooth linear interpolation mid-run + fade out cleanly after PB duration
+  const pose = createEmptyGhostPose();
+  sampleGhostPoseAtTime(saved, saved.duration * 0.5, pose);
+  assert.equal(pose.active, true);
+  assert.equal(pose.finished, false);
+  assert.ok(pose.x > startX && pose.x < endX, "playback interpolates between sampled keyframes");
+
+  sampleGhostPoseAtTime(saved, saved.duration + GHOST_POST_FINISH_FADE * 0.5, pose);
+  assert.equal(pose.active, true);
+  assert.equal(pose.finished, true);
+  assert.ok(pose.alpha > 0 && pose.alpha < 0.56, "ghost fades smoothly after reaching PB finish");
+
+  sampleGhostPoseAtTime(saved, saved.duration + GHOST_POST_FINISH_FADE + 0.1, pose);
+  assert.equal(pose.active, false, "ghost hides cleanly after finish fade completes");
+
+  // Storage round-trip
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, v)
+  };
+  saveGhostStore(mockStorage, store);
+  const restored = loadGhostStore(mockStorage, 10);
+  assert.equal(getStagePbGhost(restored, 0).duration, saved.duration);
+  assert.equal(getStagePbGhost(restored, 0).frames.length, saved.frames.length);
 });

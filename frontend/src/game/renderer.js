@@ -499,7 +499,7 @@ function spawnAmbientParticles(sim, particles, dt) {
     particles.capturePhaseGhostTrail(sim.player, dt);
   }
 }
-function renderScene(ctx, sim, particles, vp, isTitleMode, chromaticAberration, reducedMotion = false) {
+function renderScene(ctx, sim, particles, vp, isTitleMode, chromaticAberration, reducedMotion = false, replayPose = null) {
   const { width, height, scale, offsetX, offsetY } = vp;
   ctx.save();
   ctx.fillStyle = "#0D151C";
@@ -547,6 +547,7 @@ function renderScene(ctx, sim, particles, vp, isTitleMode, chromaticAberration, 
     drawFloodgateLock(ctx, lock, sim.waterTime);
   }
   drawPhaseGhostTrails(ctx, particles, isTitleMode, reducedMotion);
+  drawReplayGhost(ctx, replayPose, sim, isTitleMode, reducedMotion);
   drawPlayer(ctx, sim, isTitleMode);
   drawDynamicLightingPools(ctx, sim, isTitleMode, reducedMotion);
   drawElixirBursts(ctx, particles);
@@ -1475,6 +1476,40 @@ function computePhaseGhostMetrics(ghost) {
     glowColor: pal.glow
   };
 }
+function drawPlayerSilhouetteShape(ctx, facing, stride, fillColor, strokeColor, visorColor, alpha) {
+  ctx.globalAlpha = alpha * 0.78;
+  ctx.fillStyle = fillColor;
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 1.6;
+  const flaskX = -facing * 12;
+  const flaskY = -24;
+  roundRectPath(ctx, flaskX - 6, flaskY - 10, 12, 20, 4);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillRect(-9 + stride, -7, 7, 7);
+  ctx.fillRect(2 - stride, -7, 7, 7);
+  ctx.beginPath();
+  ctx.moveTo(-10, -28);
+  ctx.lineTo(10, -28);
+  ctx.lineTo(12, -6);
+  ctx.lineTo(-12, -6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, -33, 9.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.globalAlpha = alpha * 0.92;
+  ctx.fillStyle = visorColor;
+  ctx.fillRect(facing > 0 ? 1 : -8, -36, 7, 4.5);
+  ctx.lineCap = "round";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(facing * 4, -20);
+  ctx.lineTo(facing * 15, -22);
+  ctx.stroke();
+}
 function drawPhaseGhostTrails(ctx, particles, isTitleMode, reducedMotion = false) {
   if (isTitleMode || reducedMotion || !particles?.phaseGhostSlots?.length) {
     return;
@@ -1490,48 +1525,89 @@ function drawPhaseGhostTrails(ctx, particles, isTitleMode, reducedMotion = false
     ctx.save();
     ctx.translate(m.cx, m.bottomY);
     ctx.scale((ghost.scaleX ?? 1) * m.scaleExpand, (ghost.scaleY ?? 1) * m.scaleExpand);
-    // Soft spectral aura halo behind ghost silhouette
     ctx.globalCompositeOperation = "screen";
     ctx.globalAlpha = m.alpha * 0.45;
     ctx.fillStyle = m.glowColor;
     ctx.beginPath();
     ctx.ellipse(0, -21, 20, 26, 0, 0, Math.PI * 2);
     ctx.fill();
-    // Phase-tinted full player silhouette (flask, boots, tunic, helmet dome, visor, arm)
-    ctx.globalAlpha = m.alpha * 0.78;
-    ctx.fillStyle = m.fillColor;
-    ctx.strokeStyle = m.brightColor;
-    ctx.lineWidth = 1.6;
-    const flaskX = -facing * 12;
-    const flaskY = -24;
-    roundRectPath(ctx, flaskX - 6, flaskY - 10, 12, 20, 4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillRect(-9 + stride, -7, 7, 7);
-    ctx.fillRect(2 - stride, -7, 7, 7);
-    ctx.beginPath();
-    ctx.moveTo(-10, -28);
-    ctx.lineTo(10, -28);
-    ctx.lineTo(12, -6);
-    ctx.lineTo(-12, -6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, -33, 9.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.globalAlpha = m.alpha * 0.9;
-    ctx.fillStyle = m.brightColor;
-    ctx.fillRect(facing > 0 ? 1 : -8, -36, 7, 4.5);
-    ctx.lineCap = "round";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(facing * 4, -20);
-    ctx.lineTo(facing * 15, -22);
-    ctx.stroke();
+    drawPlayerSilhouetteShape(ctx, facing, stride, m.fillColor, m.brightColor, m.brightColor, m.alpha);
     ctx.restore();
   }
+  ctx.restore();
+}
+/**
+ * Renders the personal-best replay ghost pacemaker interpolated from recorded
+ * stage keyframes so players can race directly against their PB route.
+ */
+function drawReplayGhost(ctx, replayPose, sim, isTitleMode, reducedMotion = false) {
+  if (isTitleMode || !replayPose || !replayPose.active) {
+    return;
+  }
+  const w = replayPose.w ?? 28;
+  const h = replayPose.h ?? 42;
+  const cx = replayPose.x + w / 2;
+  const bottomY = replayPose.y + h;
+  const facing = replayPose.facing ?? 1;
+  const stride = Math.sin(replayPose.stridePhase ?? 0) * 4.2;
+  const shimmer = reducedMotion ? 1 : 0.9 + 0.1 * Math.sin((sim?.waterTime ?? 0) * 6);
+  const alpha = Math.max(0, Math.min(1, (replayPose.alpha ?? 0.56) * shimmer));
+
+  // Subtle projected ground shadow under PB replay ghost
+  const shadow = computeEntityGroundShadow(
+    replayPose.x,
+    w,
+    bottomY,
+    sim?.level,
+    sim?.movingPlatforms ?? [],
+    sim?.currentWaterY ?? WORLD_HEIGHT
+  );
+  ctx.save();
+  if (shadow.active) {
+    ctx.fillStyle = `rgba(116, 212, 232, ${(shadow.alpha * 0.35).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(shadow.centerX, shadow.surfaceY + 1.5, shadow.radiusX * 0.88, shadow.radiusY * 0.85, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.translate(cx, bottomY);
+  ctx.scale(replayPose.scaleX ?? 1, replayPose.scaleY ?? 1);
+  // Pearlescent cyan-gold aura distinguishing PB Ghost from phase echo silhouettes
+  ctx.globalCompositeOperation = "screen";
+  ctx.globalAlpha = alpha * 0.34;
+  ctx.fillStyle = "rgba(186, 240, 255, 0.38)";
+  ctx.beginPath();
+  ctx.ellipse(0, -21, 18, 25, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (replayPose.condensing) {
+    ctx.strokeStyle = "rgba(244, 208, 120, 0.55)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(facing * 15, -22, 5.5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  drawPlayerSilhouetteShape(
+    ctx,
+    facing,
+    stride,
+    "rgba(196, 234, 245, 0.42)",
+    "rgba(244, 208, 120, 0.92)",
+    "#FCE594",
+    alpha
+  );
+  // Crisp floating "PB" racer tag directly above ghost helmet
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = Math.min(0.9, alpha * 1.45);
+  ctx.fillStyle = "rgba(13, 22, 30, 0.78)";
+  roundRectPath(ctx, -11, -56, 22, 12, 3);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(244, 208, 120, 0.72)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.font = '700 8px "IBM Plex Mono", monospace';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#F4D078";
+  ctx.fillText("PB", 0, -49.5);
   ctx.restore();
 }
 function drawPlayer(ctx, sim, isTitleMode) {
@@ -2245,6 +2321,7 @@ export {
   computeViewportTransform,
   drawPhaseGhostTrails,
   drawPhaseGlyph,
+  drawReplayGhost,
   lerpColorRGB,
   parseHexColor,
   renderScene,

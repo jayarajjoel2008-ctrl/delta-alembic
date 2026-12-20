@@ -30,6 +30,16 @@ import {
 } from './game/coolingRate.js';
 import { createCursorState, resolveCursorPhase, stepCursorState } from './game/cursorState.js';
 import {
+  commitStagePbGhost,
+  createEmptyGhostPose,
+  createGhostRecorder,
+  getStagePbGhost,
+  loadGhostStore,
+  recordGhostSample,
+  sampleGhostPoseAtTime,
+  saveGhostStore,
+} from './game/ghostReplay.js';
+import {
   createPhaseRingSpring,
   createPhaseShiftEffects,
   stepPhaseRingSpring,
@@ -116,6 +126,7 @@ export function initApp() {
   const storage = getSafeStorage();
   let progress = loadProgress(storage, LEVELS.length);
   let splitStore = loadSplitStore(storage, LEVELS.length);
+  let ghostStore = loadGhostStore(storage, LEVELS.length);
   let candidateProfile = loadCandidateProfile(storage);
   const highestInitial = getHighestUnlockedStage(progress.clearedStages, LEVELS.length);
   let initialStage = highestInitial;
@@ -142,6 +153,12 @@ export function initApp() {
   let viewport = computeViewportTransform(WORLD_WIDTH, WORLD_HEIGHT);
   let phaseSpring = createPhaseRingSpring(1);
   let phaseShiftFx = createPhaseShiftEffects(LEVELS[initialStage].startingPhase);
+  let activePbGhost = getStagePbGhost(ghostStore, initialStage);
+  let ghostRecorder = createGhostRecorder();
+  if (status === 'playing') {
+    recordGhostSample(ghostRecorder, sim, true);
+  }
+  const replayGhostPose = createEmptyGhostPose();
   let lastDiscreteKey = '';
   let lastHeatPct = -1;
   let lastGhostPct = -1;
@@ -281,6 +298,12 @@ export function initApp() {
     sim = createSimulationState(LEVELS[clamped]);
     phaseSpring = createPhaseRingSpring(1);
     phaseShiftFx = createPhaseShiftEffects(sim.activePhase);
+    activePbGhost = getStagePbGhost(ghostStore, clamped);
+    ghostRecorder = createGhostRecorder();
+    if (nextStatus === 'playing') {
+      recordGhostSample(ghostRecorder, sim, true);
+    }
+    replayGhostPose.active = false;
     particles.clear();
     sound.silenceLoops();
     clearHeldInputs();
@@ -844,6 +867,9 @@ export function initApp() {
       ventJustPressed = false;
 
       const events = stepSimulation(sim, input, rawDt, false);
+      if (sim.outcome === 'none') {
+        recordGhostSample(ghostRecorder, sim, false);
+      }
       emitParticlesForEvents(events);
       sound.playEvents(events);
 
@@ -901,6 +927,15 @@ export function initApp() {
           });
           splitStore = commitRunSplits(splitStore, sim.level.index, sim.splitTimes, true);
           saveSplitStore(getSafeStorage(), splitStore);
+          recordGhostSample(ghostRecorder, sim, true);
+          ghostStore = commitStagePbGhost(
+            ghostStore,
+            sim.level.index,
+            sim.elapsed,
+            ghostRecorder.frames
+          );
+          saveGhostStore(getSafeStorage(), ghostStore);
+          activePbGhost = getStagePbGhost(ghostStore, sim.level.index);
           const baseSummary = buildRunSummary(sim, nextBest);
           const runScore = calculateRunScore(baseSummary);
           const nextProgress = recordStageCleared(
@@ -957,6 +992,15 @@ export function initApp() {
     );
     applyHeatAberrationDom(aberrationRefs, aberrationMetrics);
 
+    if (
+      activePbGhost &&
+      (status === 'playing' || status === 'paused' || status === 'victory' || status === 'defeat')
+    ) {
+      sampleGhostPoseAtTime(activePbGhost, sim.elapsed, replayGhostPose);
+    } else {
+      replayGhostPose.active = false;
+    }
+
     renderScene(
       ctx,
       sim,
@@ -964,7 +1008,8 @@ export function initApp() {
       viewport,
       status === 'landing' || status === 'title',
       aberrationMetrics,
-      Boolean(reducedMotionQuery?.matches)
+      Boolean(reducedMotionQuery?.matches),
+      replayGhostPose
     );
     updateCursorFrame(rawDt);
     window.requestAnimationFrame(frame);
